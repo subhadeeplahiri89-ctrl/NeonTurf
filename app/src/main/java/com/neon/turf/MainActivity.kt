@@ -235,9 +235,7 @@ fun NeonTurfApp() {
                     if (currentScreen == GameScreen.PLAYING && arena.isMultiplayer && arena.isHostAuthoritative) {
                         arena.applyRemoteInput(input) { ev ->
                             nearby.broadcastEvent(NetGameEvent(ev.type, ev.slot, ev.x, ev.y))
-                            if (ev.type == "NITRO" || ev.type == "FREEZE") {
-                                if (ev.type == "FREEZE") audio.playFreeze()
-                            }
+                            if (ev.type == "FREEZE") audio.playFreeze()
                         }
                     }
                 }
@@ -474,12 +472,24 @@ private fun AvatarCircle(
 }
 
 @Composable
-private fun ActionChip(label: String, bg: Color, fg: Color) {
+private fun ActionChip(
+    label: String,
+    bg: Color,
+    fg: Color,
+    borderColor: Color? = null,
+    onClick: (() -> Unit)? = null
+) {
+    var mod: Modifier = Modifier
+        .clip(RoundedCornerShape(10.dp))
+        .background(bg)
+    if (borderColor != null) {
+        mod = mod.border(1.dp, borderColor, RoundedCornerShape(10.dp))
+    }
+    if (onClick != null) {
+        mod = mod.clickable { onClick() }
+    }
     Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(bg)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+        modifier = mod.padding(horizontal = 12.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -577,7 +587,6 @@ private fun WelcomeProfileScreen(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // Profile Photo Picker
             AvatarCircle(
                 bitmap = avatarBitmap,
                 name = nickname.ifBlank { "R" },
@@ -618,7 +627,6 @@ private fun WelcomeProfileScreen(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // Mode Toggle: Guest vs Email & Password
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -761,7 +769,6 @@ private fun WelcomeProfileScreen(
                                 progress.passwordSalt.isNotEmpty()
 
                             if (password.isEmpty() && existingMatch) {
-                                // Keep existing hashed credentials when only updating name/photo
                                 onComplete(
                                     progress.copy(
                                         profileCompleted = true,
@@ -872,7 +879,6 @@ private fun HomeScreen(
     val canAfford = progress.canAffordAnything()
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF060811))) {
-        // Live animated AI battle running behind menu
         Canvas(modifier = Modifier.fillMaxSize()) {
             val tick = frameTick
             if (tick >= 0) {
@@ -901,7 +907,6 @@ private fun HomeScreen(
                 .padding(horizontal = 18.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Bar: Profile Avatar + Coins + Sound
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -985,7 +990,6 @@ private fun HomeScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Glowing Title
             Box(contentAlignment = Alignment.Center) {
                 Text(
                     text = "NEON TURF",
@@ -1013,7 +1017,6 @@ private fun HomeScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Featured Customized Car Showroom Card
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1091,7 +1094,6 @@ private fun HomeScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Mode & Connectivity Picker (#1 & #2)
             Text(
                 text = "SELECT MODE & CONNECTIVITY",
                 color = Color(0xFF9AA7C7),
@@ -1132,7 +1134,6 @@ private fun HomeScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Mode-specific Panel
             when (playMode) {
                 PlayMode.SOLO -> {
                     Row(
@@ -1298,7 +1299,6 @@ private fun HomeScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Secondary Action: GARAGE & UPGRADES
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1483,7 +1483,6 @@ private fun LobbyScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Discovered rooms list when client is scanning
             if (!isHost && nearbyState.phase == NetPhase.DISCOVERING) {
                 Text(
                     text = "NEARBY ROOMS",
@@ -1532,7 +1531,6 @@ private fun LobbyScreen(
                 }
             }
 
-            // Connected player roster
             if (nearbyState.roster.isNotEmpty()) {
                 Text(
                     text = "PLAYERS IN ROOM (empty slots fill with bots)",
@@ -1600,7 +1598,6 @@ private fun LobbyScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Bottom Controls
         when {
             nearbyState.phase == NetPhase.ERROR -> {
                 Box(
@@ -1679,7 +1676,7 @@ private fun LobbyScreen(
 }
 
 // ------------------------------------------------------------
-// GARAGE SCREEN (360° TURNTABLE + DESIGNS + COLORS + STICKERS + UPGRADES/SHOP)
+// GARAGE SCREEN (360° TURNTABLE + LIVE PREVIEW BEFORE BUY)
 // ------------------------------------------------------------
 
 @Composable
@@ -1695,6 +1692,11 @@ private fun GarageScreen(
     var spinAngleRad by remember { mutableFloatStateOf(-0.35f) }
     var autoSpin by remember { mutableStateOf(false) }
 
+    // Local-only preview state: unpurchased items stay here and never leak into races
+    var previewDesign by remember { mutableStateOf(progress.selectedDesign) }
+    var previewColor by remember { mutableStateOf(progress.selectedColor) }
+    var previewSticker by remember { mutableStateOf(progress.selectedSticker) }
+
     LaunchedEffect(autoSpin) {
         var last = 0L
         while (true) {
@@ -1709,8 +1711,47 @@ private fun GarageScreen(
         }
     }
 
-    val accent = progress.selectedColor.primary
+    val designUnlocked = previewDesign.id in progress.unlockedDesigns
+    val colorUnlocked = previewColor.id in progress.unlockedColors
+    val stickerUnlocked = previewSticker.id in progress.unlockedStickers
+    val lockedCount = (if (!designUnlocked) 1 else 0) +
+        (if (!colorUnlocked) 1 else 0) +
+        (if (!stickerUnlocked) 1 else 0)
+    val hasLockedPreview = lockedCount > 0
+    val previewTotalCost = (if (!designUnlocked) previewDesign.cost else 0) +
+        (if (!colorUnlocked) previewColor.cost else 0) +
+        (if (!stickerUnlocked) previewSticker.cost else 0)
+    val canAffordPreview = hasLockedPreview && progress.coins >= previewTotalCost
+
+    val accent = previewColor.primary
+    val showroomBorderColor = if (hasLockedPreview) Color(0xFFFFD000) else accent.copy(alpha = 0.7f)
     val displayDeg = (((spinAngleRad * 180f / PI.toFloat()).roundToInt() % 360) + 360) % 360
+
+    fun buyPreviewedItems() {
+        if (!canAffordPreview) return
+        audio.playUpgrade()
+        val nextDesigns = if (!designUnlocked) progress.unlockedDesigns + previewDesign.id else progress.unlockedDesigns
+        val nextColors = if (!colorUnlocked) progress.unlockedColors + previewColor.id else progress.unlockedColors
+        val nextStickers = if (!stickerUnlocked) progress.unlockedStickers + previewSticker.id else progress.unlockedStickers
+        onUpdateProgress(
+            progress.copy(
+                coins = progress.coins - previewTotalCost,
+                unlockedDesigns = nextDesigns,
+                unlockedColors = nextColors,
+                unlockedStickers = nextStickers,
+                selectedDesign = if (!designUnlocked) previewDesign else progress.selectedDesign,
+                selectedColor = if (!colorUnlocked) previewColor else progress.selectedColor,
+                selectedSticker = if (!stickerUnlocked) previewSticker else progress.selectedSticker
+            )
+        )
+    }
+
+    fun resetPreviewToOwned() {
+        audio.playClick()
+        previewDesign = progress.selectedDesign
+        previewColor = progress.selectedColor
+        previewSticker = progress.selectedSticker
+    }
 
     Column(
         modifier = Modifier
@@ -1767,7 +1808,7 @@ private fun GarageScreen(
                 .padding(horizontal = 16.dp, vertical = 4.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(Color(0xFF0A0E1D))
-                .border(1.5.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(22.dp))
+                .border(if (hasLockedPreview) 2.dp else 1.5.dp, showroomBorderColor, RoundedCornerShape(22.dp))
                 .pointerInput(Unit) {
                     detectDragGestures(
                         onDragStart = { autoSpin = false },
@@ -1830,9 +1871,9 @@ private fun GarageScreen(
                     cy = cy,
                     angle = spinAngleRad,
                     carScale = 2.08f,
-                    design = progress.selectedDesign,
-                    color = progress.selectedColor,
-                    sticker = progress.selectedSticker,
+                    design = previewDesign,
+                    color = previewColor,
+                    sticker = previewSticker,
                     time = time
                 )
             }
@@ -1875,23 +1916,69 @@ private fun GarageScreen(
                 )
             }
 
-            Column(
+            // Bottom bar: previewed car title + locked indicator + reset
+            Row(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(14.dp)
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
             ) {
-                Text(
-                    text = progress.selectedDesign.title,
-                    color = Color.White,
-                    fontWeight = FontWeight.Black,
-                    fontSize = 16.sp
-                )
-                Text(
-                    text = "${progress.selectedColor.title}  •  ${progress.selectedSticker.title}",
-                    color = accent,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.sp
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    if (hasLockedPreview) {
+                        Box(
+                            modifier = Modifier
+                                .padding(bottom = 4.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0xFFFFD000))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "PREVIEW • LOCKED",
+                                color = Color(0xFF050811),
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 0.6.sp
+                            )
+                        }
+                    }
+                    Text(
+                        text = previewDesign.title,
+                        color = Color.White,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${previewColor.title}  •  ${previewSticker.title}",
+                        color = accent,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (hasLockedPreview) {
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xCC0D1326))
+                            .border(1.dp, Color(0xFFFFD000).copy(alpha = 0.8f), RoundedCornerShape(50))
+                            .clickable { resetPreviewToOwned() }
+                            .padding(horizontal = 11.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "RESET",
+                            color = Color(0xFFFFF08A),
+                            fontWeight = FontWeight.Black,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
             }
         }
 
@@ -1943,31 +2030,35 @@ private fun GarageScreen(
                     CarDesign.entries.forEach { design ->
                         val unlocked = design.id in progress.unlockedDesigns
                         val equipped = design == progress.selectedDesign
+                        val isPreviewing = design == previewDesign
                         val canBuy = progress.coins >= design.cost
+                        val lockedActive = isPreviewing && !unlocked
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(if (equipped) accent.copy(alpha = 0.14f) else Color(0xFF0F1528))
+                                .background(
+                                    when {
+                                        lockedActive -> Color(0x22FFD000)
+                                        equipped -> progress.selectedColor.primary.copy(alpha = 0.14f)
+                                        else -> Color(0xFF0F1528)
+                                    }
+                                )
                                 .border(
-                                    width = if (equipped) 2.dp else 1.dp,
-                                    color = if (equipped) accent else Color(0xFF26304E),
+                                    width = if (lockedActive || equipped) 2.dp else 1.dp,
+                                    color = when {
+                                        lockedActive -> Color(0xFFFFD000)
+                                        equipped -> progress.selectedColor.primary
+                                        else -> Color(0xFF26304E)
+                                    },
                                     shape = RoundedCornerShape(16.dp)
                                 )
                                 .clickable {
-                                    if (unlocked) {
-                                        audio.playClick()
+                                    audio.playClick()
+                                    previewDesign = design
+                                    if (unlocked && !equipped) {
                                         onUpdateProgress(progress.copy(selectedDesign = design))
-                                    } else if (canBuy) {
-                                        audio.playUpgrade()
-                                        onUpdateProgress(
-                                            progress.copy(
-                                                coins = progress.coins - design.cost,
-                                                unlockedDesigns = progress.unlockedDesigns + design.id,
-                                                selectedDesign = design
-                                            )
-                                        )
                                     }
                                 }
                                 .padding(12.dp),
@@ -1986,8 +2077,8 @@ private fun GarageScreen(
                                     angle = 0f,
                                     carScale = 0.88f,
                                     design = design,
-                                    color = progress.selectedColor,
-                                    sticker = progress.selectedSticker,
+                                    color = previewColor,
+                                    sticker = previewSticker,
                                     time = time,
                                     showExhaust = false
                                 )
@@ -1995,27 +2086,51 @@ private fun GarageScreen(
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(design.title, color = Color.White, fontWeight = FontWeight.Black, fontSize = 15.sp)
-                                Text(design.tag, color = Color(0xFF93A1C7), fontSize = 12.sp)
+                                Text(
+                                    text = if (!unlocked && isPreviewing) "Previewing • Tap BUY" else design.tag,
+                                    color = if (!unlocked && isPreviewing) Color(0xFFFFF08A) else Color(0xFF93A1C7),
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
 
                             ActionChip(
                                 label = when {
                                     equipped -> "EQUIPPED"
                                     unlocked -> "EQUIP"
+                                    isPreviewing && canBuy -> "BUY ${design.cost}"
+                                    isPreviewing -> "LOCKED ${design.cost}"
                                     else -> "${design.cost}"
                                 },
                                 bg = when {
-                                    equipped -> accent
+                                    equipped -> progress.selectedColor.primary
                                     unlocked -> Color(0xFF202B4A)
-                                    canBuy -> Color(0xFFFFD000)
+                                    isPreviewing && canBuy -> Color(0xFFFFD000)
                                     else -> Color(0xFF1A2033)
                                 },
                                 fg = when {
                                     equipped -> Color(0xFF040710)
-                                    canBuy && !unlocked -> Color(0xFF090B12)
+                                    isPreviewing && canBuy -> Color(0xFF090B12)
                                     unlocked -> Color.White
+                                    canBuy -> Color(0xFFFFF08A)
                                     else -> Color(0xFF6B7799)
-                                }
+                                },
+                                borderColor = if (!unlocked && !isPreviewing && canBuy) {
+                                    Color(0xFFFFD000).copy(alpha = 0.55f)
+                                } else null,
+                                onClick = if (!unlocked && isPreviewing && canBuy) {
+                                    {
+                                        audio.playUpgrade()
+                                        onUpdateProgress(
+                                            progress.copy(
+                                                coins = progress.coins - design.cost,
+                                                unlockedDesigns = progress.unlockedDesigns + design.id,
+                                                selectedDesign = design
+                                            )
+                                        )
+                                    }
+                                } else null
                             )
                         }
                     }
@@ -2030,31 +2145,35 @@ private fun GarageScreen(
                             pair.forEach { c ->
                                 val unlocked = c.id in progress.unlockedColors
                                 val equipped = c == progress.selectedColor
+                                val isPreviewing = c == previewColor
                                 val canBuy = progress.coins >= c.cost
+                                val lockedActive = isPreviewing && !unlocked
 
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(if (equipped) c.primary.copy(alpha = 0.16f) else Color(0xFF0F1528))
+                                        .background(
+                                            when {
+                                                lockedActive -> Color(0x22FFD000)
+                                                equipped -> c.primary.copy(alpha = 0.16f)
+                                                else -> Color(0xFF0F1528)
+                                            }
+                                        )
                                         .border(
-                                            width = if (equipped) 2.dp else 1.dp,
-                                            color = if (equipped) c.primary else Color(0xFF26304E),
+                                            width = if (lockedActive || equipped) 2.dp else 1.dp,
+                                            color = when {
+                                                lockedActive -> Color(0xFFFFD000)
+                                                equipped -> c.primary
+                                                else -> Color(0xFF26304E)
+                                            },
                                             shape = RoundedCornerShape(16.dp)
                                         )
                                         .clickable {
-                                            if (unlocked) {
-                                                audio.playClick()
+                                            audio.playClick()
+                                            previewColor = c
+                                            if (unlocked && !equipped) {
                                                 onUpdateProgress(progress.copy(selectedColor = c))
-                                            } else if (canBuy) {
-                                                audio.playUpgrade()
-                                                onUpdateProgress(
-                                                    progress.copy(
-                                                        coins = progress.coins - c.cost,
-                                                        unlockedColors = progress.unlockedColors + c.id,
-                                                        selectedColor = c
-                                                    )
-                                                )
                                             }
                                         }
                                         .padding(14.dp),
@@ -2074,20 +2193,38 @@ private fun GarageScreen(
                                         label = when {
                                             equipped -> "ACTIVE"
                                             unlocked -> "SELECT"
+                                            isPreviewing && canBuy -> "BUY ${c.cost}"
+                                            isPreviewing -> "LOCKED ${c.cost}"
                                             else -> "${c.cost}"
                                         },
                                         bg = when {
                                             equipped -> c.primary
                                             unlocked -> Color(0xFF202B4A)
-                                            canBuy -> Color(0xFFFFD000)
+                                            isPreviewing && canBuy -> Color(0xFFFFD000)
                                             else -> Color(0xFF1A2033)
                                         },
                                         fg = when {
                                             equipped -> Color(0xFF060912)
-                                            canBuy && !unlocked -> Color(0xFF090B12)
+                                            isPreviewing && canBuy -> Color(0xFF090B12)
                                             unlocked -> Color.White
+                                            canBuy -> Color(0xFFFFF08A)
                                             else -> Color(0xFF6B7799)
-                                        }
+                                        },
+                                        borderColor = if (!unlocked && !isPreviewing && canBuy) {
+                                            Color(0xFFFFD000).copy(alpha = 0.55f)
+                                        } else null,
+                                        onClick = if (!unlocked && isPreviewing && canBuy) {
+                                            {
+                                                audio.playUpgrade()
+                                                onUpdateProgress(
+                                                    progress.copy(
+                                                        coins = progress.coins - c.cost,
+                                                        unlockedColors = progress.unlockedColors + c.id,
+                                                        selectedColor = c
+                                                    )
+                                                )
+                                            }
+                                        } else null
                                     )
                                 }
                             }
@@ -2104,31 +2241,35 @@ private fun GarageScreen(
                             pair.forEach { st ->
                                 val unlocked = st.id in progress.unlockedStickers
                                 val equipped = st == progress.selectedSticker
+                                val isPreviewing = st == previewSticker
                                 val canBuy = progress.coins >= st.cost
+                                val lockedActive = isPreviewing && !unlocked
 
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(if (equipped) accent.copy(alpha = 0.16f) else Color(0xFF0F1528))
+                                        .background(
+                                            when {
+                                                lockedActive -> Color(0x22FFD000)
+                                                equipped -> progress.selectedColor.primary.copy(alpha = 0.16f)
+                                                else -> Color(0xFF0F1528)
+                                            }
+                                        )
                                         .border(
-                                            width = if (equipped) 2.dp else 1.dp,
-                                            color = if (equipped) accent else Color(0xFF26304E),
+                                            width = if (lockedActive || equipped) 2.dp else 1.dp,
+                                            color = when {
+                                                lockedActive -> Color(0xFFFFD000)
+                                                equipped -> progress.selectedColor.primary
+                                                else -> Color(0xFF26304E)
+                                            },
                                             shape = RoundedCornerShape(16.dp)
                                         )
                                         .clickable {
-                                            if (unlocked) {
-                                                audio.playClick()
+                                            audio.playClick()
+                                            previewSticker = st
+                                            if (unlocked && !equipped) {
                                                 onUpdateProgress(progress.copy(selectedSticker = st))
-                                            } else if (canBuy) {
-                                                audio.playUpgrade()
-                                                onUpdateProgress(
-                                                    progress.copy(
-                                                        coins = progress.coins - st.cost,
-                                                        unlockedStickers = progress.unlockedStickers + st.id,
-                                                        selectedSticker = st
-                                                    )
-                                                )
                                             }
                                         }
                                         .padding(10.dp),
@@ -2146,8 +2287,8 @@ private fun GarageScreen(
                                             cy = size.height / 2f,
                                             angle = 0f,
                                             carScale = 1.05f,
-                                            design = progress.selectedDesign,
-                                            color = progress.selectedColor,
+                                            design = previewDesign,
+                                            color = previewColor,
                                             sticker = st,
                                             time = time,
                                             showExhaust = false
@@ -2161,20 +2302,38 @@ private fun GarageScreen(
                                         label = when {
                                             equipped -> "ON CAR"
                                             unlocked -> "APPLY"
+                                            isPreviewing && canBuy -> "BUY ${st.cost}"
+                                            isPreviewing -> "LOCKED ${st.cost}"
                                             else -> "${st.cost}"
                                         },
                                         bg = when {
-                                            equipped -> accent
+                                            equipped -> progress.selectedColor.primary
                                             unlocked -> Color(0xFF202B4A)
-                                            canBuy -> Color(0xFFFFD000)
+                                            isPreviewing && canBuy -> Color(0xFFFFD000)
                                             else -> Color(0xFF1A2033)
                                         },
                                         fg = when {
                                             equipped -> Color(0xFF060912)
-                                            canBuy && !unlocked -> Color(0xFF090B12)
+                                            isPreviewing && canBuy -> Color(0xFF090B12)
                                             unlocked -> Color.White
+                                            canBuy -> Color(0xFFFFF08A)
                                             else -> Color(0xFF6B7799)
-                                        }
+                                        },
+                                        borderColor = if (!unlocked && !isPreviewing && canBuy) {
+                                            Color(0xFFFFD000).copy(alpha = 0.55f)
+                                        } else null,
+                                        onClick = if (!unlocked && isPreviewing && canBuy) {
+                                            {
+                                                audio.playUpgrade()
+                                                onUpdateProgress(
+                                                    progress.copy(
+                                                        coins = progress.coins - st.cost,
+                                                        unlockedStickers = progress.unlockedStickers + st.id,
+                                                        selectedSticker = st
+                                                    )
+                                                )
+                                            }
+                                        } else null
                                     )
                                 }
                             }
@@ -2183,7 +2342,6 @@ private fun GarageScreen(
                 }
 
                 GarageTab.UPGRADE -> {
-                    // Match Booster Stock Shop (#7)
                     Text(
                         text = "IN-MATCH BOOSTERS (max $MAX_CHARGES_PER_MATCH per race)",
                         color = Color(0xFFFFD000),
@@ -2251,7 +2409,7 @@ private fun GarageScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Color(0xFF0F1528))
-                                .border(1.dp, if (canBuy) accent.copy(alpha = 0.65f) else Color(0xFF26304E), RoundedCornerShape(16.dp))
+                                .border(1.dp, if (canBuy) progress.selectedColor.primary.copy(alpha = 0.65f) else Color(0xFF26304E), RoundedCornerShape(16.dp))
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -2262,7 +2420,7 @@ private fun GarageScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(stat.title, color = Color.White, fontWeight = FontWeight.Black, fontSize = 13.sp, maxLines = 1)
-                                    Text("LV $level/$MAX_UPGRADE_LEVEL", color = accent, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
+                                    Text("LV $level/$MAX_UPGRADE_LEVEL", color = progress.selectedColor.primary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
                                 }
                                 Text(stat.desc, color = Color(0xFF93A1C7), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Spacer(modifier = Modifier.height(7.dp))
@@ -2273,7 +2431,7 @@ private fun GarageScreen(
                                                 .weight(1f)
                                                 .height(8.dp)
                                                 .clip(RoundedCornerShape(4.dp))
-                                                .background(if (i <= level) accent else Color(0xFF1E2742))
+                                                .background(if (i <= level) progress.selectedColor.primary else Color(0xFF1E2742))
                                         )
                                     }
                                 }
@@ -2324,25 +2482,100 @@ private fun GarageScreen(
             Spacer(modifier = Modifier.height(14.dp))
         }
 
-        // Fixed Bottom CTA safely clear of 3-button Android nav bar
-        Box(
+        // Fixed Bottom Action Bar (switches cleanly between BUY previewed & RACE OWNED)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color(0xF0060811))
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-                .height(54.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Brush.horizontalGradient(listOf(progress.selectedColor.primary, progress.selectedColor.bright)))
-                .clickable { onRace() },
-            contentAlignment = Alignment.Center
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "RACE WITH THIS CAR",
-                color = Color(0xFF050811),
-                fontWeight = FontWeight.Black,
-                fontSize = 16.sp,
-                letterSpacing = 1.2.sp
-            )
+            if (!hasLockedPreview) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(progress.selectedColor.primary, progress.selectedColor.bright)
+                            )
+                        )
+                        .clickable { onRace() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "RACE WITH THIS CAR",
+                        color = Color(0xFF050811),
+                        fontWeight = FontWeight.Black,
+                        fontSize = 16.sp,
+                        letterSpacing = 1.2.sp
+                    )
+                }
+            } else {
+                val singleName = when {
+                    !designUnlocked -> previewDesign.title
+                    !colorUnlocked -> previewColor.title.uppercase()
+                    else -> previewSticker.title
+                }
+                val buyLabel = when {
+                    canAffordPreview && lockedCount == 1 -> "BUY $singleName  •  $previewTotalCost"
+                    canAffordPreview -> "BUY $lockedCount ITEMS  •  $previewTotalCost"
+                    else -> "NEED ${previewTotalCost - progress.coins} MORE COINS"
+                }
+
+                val buyBaseMod = Modifier
+                    .weight(1f)
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        if (canAffordPreview) {
+                            Brush.horizontalGradient(listOf(Color(0xFFFFD000), Color(0xFFFFEA70)))
+                        } else {
+                            Brush.horizontalGradient(listOf(Color(0xFF232B42), Color(0xFF1A2136)))
+                        }
+                    )
+                val buyFinalMod = if (canAffordPreview) buyBaseMod else {
+                    buyBaseMod.border(1.dp, Color(0xFF475478), RoundedCornerShape(16.dp))
+                }
+
+                Box(
+                    modifier = buyFinalMod
+                        .clickable(enabled = canAffordPreview) { buyPreviewedItems() }
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = buyLabel,
+                        color = if (canAffordPreview) Color(0xFF050811) else Color(0xFF9EABC9),
+                        fontWeight = FontWeight.Black,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF131B33))
+                        .border(1.5.dp, progress.selectedColor.primary, RoundedCornerShape(16.dp))
+                        .clickable { onRace() }
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "RACE\nOWNED",
+                        color = Color.White,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
         }
     }
 }
@@ -2494,7 +2727,6 @@ private fun GamePlayScreen(
 
                 val normVec = normalizedJoy()
 
-                // Client sends throttled steering inputs (~20Hz + immediate start/stop)
                 if (arena.isMultiplayer && !arena.isHostAuthoritative) {
                     inputAccum += dt
                     if (joyActive != prevJoyActive || (joyActive && inputAccum >= 0.05f)) {
@@ -2535,7 +2767,6 @@ private fun GamePlayScreen(
                     }
                 }
 
-                // Host broadcasts delta snapshots (~15Hz) + periodic full grid heal (every 3s)
                 if (arena.isMultiplayer && arena.isHostAuthoritative) {
                     snapAccum += dt
                     fullHealAccum += dt
@@ -2597,7 +2828,6 @@ private fun GamePlayScreen(
             .background(Color(0xFF060811))
             .systemBarsPadding()
     ) {
-        // Top HUD
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2688,7 +2918,6 @@ private fun GamePlayScreen(
             }
         }
 
-        // Playable Arena + Floating Joystick + Bottom-Right Booster Buttons
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -2757,7 +2986,6 @@ private fun GamePlayScreen(
                 }
             }
 
-            // Bottom-Right Non-Obstructive Booster Buttons (#7)
             val turboAvailable = minOf(progress.turboCharges, turboLeftMatch)
             val freezeAvailable = minOf(progress.freezeCharges, freezeLeftMatch)
             Column(
@@ -2783,7 +3011,6 @@ private fun GamePlayScreen(
                 )
             }
 
-            // Active status duration bars bottom-center
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -2809,7 +3036,6 @@ private fun GamePlayScreen(
                 }
             }
 
-            // 3-2-1 Countdown Overlay
             if (showCountdown) {
                 Box(
                     modifier = Modifier.fillMaxSize().background(Color(0x4503050C)),
@@ -2906,7 +3132,6 @@ private fun BoosterHudButton(
             }
         }
 
-        // Tiny count pill along bottom edge of icon
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
