@@ -1,27 +1,15 @@
 package com.neon.turf
 
-import android.Manifest
-import android.annotation.SuppressLint
-import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothDevice
-import android.bluetooth.BluetoothManager
-import android.bluetooth.BluetoothServerSocket
-import android.bluetooth.BluetoothSocket
-import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.util.Base64
+import android.os.Handler
+import android.os.Looper
+import android.util.Patterns
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -29,7 +17,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -44,1375 +31,3152 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
-import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.File
-import java.io.FileOutputStream
-import java.io.InputStreamReader
-import java.io.PrintWriter
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.net.HttpURLConnection
-import java.net.Inet4Address
-import java.net.InetAddress
-import java.net.NetworkInterface
-import java.net.ServerSocket
-import java.net.Socket
-import java.net.URL
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
-import kotlin.math.*
-import kotlin.random.Random
+import androidx.core.view.WindowCompat
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 // ------------------------------------------------------------
-// CONSTANTS & GAME CATALOG
+// ACTIVITY ENTRY POINT
 // ------------------------------------------------------------
 
-private const val ARENA_W = 1000f
-private const val ARENA_H = 1520f
-private const val GRID_COLS = 18
-private const val GRID_ROWS = 26
-private const val TOTAL_CELLS = GRID_COLS * GRID_ROWS
-private const val ROUND_DURATION_SEC = 60f
-private const val COUNTDOWN_SEC = 2.4f
-private const val MAX_UPGRADE_LEVEL = 5
-
-private const val WIFI_TCP_PORT = 45678
-private const val WIFI_UDP_PORT = 45679
-private const val BT_SERVICE_NAME = "NeonTurfGame"
-private val BT_APP_UUID: UUID = UUID.fromString("fa87c0d0-afac-11de-8a39-0800200c9a66")
-
-private const val COST_TURBO_SINGLE = 60
-private const val COST_TURBO_PACK = 150
-private const val COST_FREEZE_SINGLE = 80
-private const val COST_FREEZE_PACK = 200
-private const val TURBO_COOLDOWN_SEC = 6.5f
-private const val FREEZE_COOLDOWN_SEC = 10.0f
-
-enum class GameScreen { LOGIN, MENU, LOBBY, GARAGE, PLAYING, GAME_OVER }
-enum class PlayMode { SOLO, MULTIPLAYER }
-enum class ConnectivityType(val label: String, val tag: String) {
-    WIFI("WI-FI", "LAN / Hotspot"),
-    BLUETOOTH("BLUETOOTH", "Paired Phones"),
-    INTERNET("INTERNET", "Room Code")
-}
-enum class GarageTab { DESIGN, COLOR, STICKERS, UPGRADE, ITEMS }
-
-enum class Difficulty(
-    val label: String,
-    val coinMult: Float,
-    val botSpeedFactor: Float,
-    val botSmartness: Float
-) {
-    ROOKIE("ROOKIE 1x", 1.0f, 0.88f, 0.45f),
-    PRO("PRO 1.5x", 1.5f, 1.00f, 0.72f),
-    TURBO("TURBO 2x", 2.0f, 1.12f, 0.95f)
-}
-
-enum class CarDesign(val id: String, val title: String, val tag: String, val cost: Int) {
-    APEX_GT("APEX_GT", "APEX GT", "Widebody Supercar", 0),
-    DRIFT_X("DRIFT_X", "DRIFT X", "Street Muscle Coupe", 250),
-    HYPER_V("HYPER_V", "HYPER V", "Wedge Aero Hypercar", 600),
-    CYBER_RX("CYBER_RX", "CYBER RX", "Plasma Prototype", 1000);
-
-    companion object {
-        fun fromId(id: String?): CarDesign = entries.firstOrNull { it.id == id } ?: APEX_GT
-    }
-}
-
-enum class CarColor(
-    val id: String,
-    val title: String,
-    val primary: Color,
-    val bright: Color,
-    val dark: Color,
-    val cost: Int
-) {
-    CYAN("CYAN", "Cyber Cyan", Color(0xFF00E5FF), Color(0xFF8CFFFF), Color(0xFF007B9E), 0),
-    PINK("PINK", "Solar Pink", Color(0xFFFF1E8E), Color(0xFFFF8BC6), Color(0xFF9E0052), 180),
-    MINT("MINT", "Plasma Mint", Color(0xFF00F59B), Color(0xFF9EFFDB), Color(0xFF008F5A), 260),
-    GOLD("GOLD", "Toxic Gold", Color(0xFFFFD000), Color(0xFFFFF08A), Color(0xFFA67C00), 340),
-    VIOLET("VIOLET", "Hyper Violet", Color(0xFFA83BFF), Color(0xFFE0B3FF), Color(0xFF5D00A8), 420),
-    CRIMSON("CRIMSON", "Nitro Red", Color(0xFFFF334B), Color(0xFFFF9AA7), Color(0xFF99001A), 500);
-
-    companion object {
-        fun fromId(id: String?): CarColor = entries.firstOrNull { it.id == id } ?: CYAN
-    }
-}
-
-enum class CarSticker(val id: String, val title: String, val desc: String, val cost: Int, val color: Color) {
-    NONE("NONE", "CLEAN", "No decal on hood/roof", 0, Color(0xFF8B98BA)),
-    BOLT("BOLT", "CYBER BOLT", "Electric strike decal", 80, Color(0xFFFFD000)),
-    STAR("STAR", "APEX STAR", "Glowing racer emblem", 100, Color(0xFFFFFFFF)),
-    FLAME("FLAME", "NITRO FLAME", "Blazing turbo badge", 140, Color(0xFFFF6D00)),
-    SKULL("SKULL", "NEON SKULL", "Street drift icon", 180, Color(0xFFFF4DA6)),
-    SHIELD("SHIELD", "SHIELD CREST", "Cyber armor mark", 200, Color(0xFF00E5FF)),
-    CROWN("CROWN", "KING CROWN", "Champion roof decal", 280, Color(0xFFFFD000)),
-    FANG("FANG", "CYBER FANG", "Twin claw racing mark", 350, Color(0xFF00F59B));
-
-    companion object {
-        fun fromId(id: String?): CarSticker = entries.firstOrNull { it.id == id } ?: NONE
-    }
-}
-
-enum class UpgradeStat(val id: String, val title: String, val desc: String) {
-    ENGINE("ENGINE", "TURBO ENGINE", "Faster base speed & nitro peak"),
-    WIDTH("PAINT ROLLER", "PAINT WIDTH", "Wider neon trail across tiles"),
-    NITRO("NITRO TANK", "NITRO & BLAST", "Longer boost & bigger bomb"),
-    MAGNET("MAGNET CORE", "POWER MAGNET", "Pulls nearby power-ups in")
-}
-
-enum class PowerUpType(val label: String, val color: Color, val accent: Color) {
-    PAINT_BOMB("BOOM!", Color(0xFFFF1E8E), Color(0xFFFF9ED1)),
-    NITRO_BOOST("NITRO!", Color(0xFFFFD000), Color(0xFFFFF394)),
-    EMP_FREEZE("FREEZE!", Color(0xFF00E5FF), Color(0xFFB3FAFF)),
-    MEGA_PAINT("MEGA!", Color(0xFF00F59B), Color(0xFFB3FFE1))
-}
-
-data class PlayerProgress(
-    val isLoggedIn: Boolean = false,
-    val email: String = "",
-    val passwordHash: String = "",
-    val passwordSalt: String = "",
-    val nickname: String = "RACER",
-    val hasProfilePic: Boolean = false,
-    val firebaseUrl: String = "",
-    val coins: Int = 220,
-    val turboCharges: Int = 1,
-    val freezeCharges: Int = 1,
-    val wins: Int = 0,
-    val matches: Int = 0,
-    val streak: Int = 0,
-    val bestTurf: Int = 0,
-    val soundEnabled: Boolean = true,
-    val selectedDesign: CarDesign = CarDesign.APEX_GT,
-    val selectedColor: CarColor = CarColor.CYAN,
-    val selectedSticker: CarSticker = CarSticker.NONE,
-    val unlockedDesigns: Set<String> = setOf(CarDesign.APEX_GT.id),
-    val unlockedColors: Set<String> = setOf(CarColor.CYAN.id),
-    val unlockedStickers: Set<String> = setOf(CarSticker.NONE.id),
-    val upgradeEngine: Int = 1,
-    val upgradeWidth: Int = 1,
-    val upgradeNitro: Int = 1,
-    val upgradeMagnet: Int = 1
-) {
-    fun levelOf(stat: UpgradeStat): Int = when (stat) {
-        UpgradeStat.ENGINE -> upgradeEngine
-        UpgradeStat.WIDTH -> upgradeWidth
-        UpgradeStat.NITRO -> upgradeNitro
-        UpgradeStat.MAGNET -> upgradeMagnet
-    }
-
-    fun canAffordAnything(): Boolean {
-        val nextUpgradeCost = UpgradeStat.entries
-            .map { levelOf(it) }
-            .filter { it < MAX_UPGRADE_LEVEL }
-            .minOfOrNull { upgradeCost(it) } ?: Int.MAX_VALUE
-        val nextCarCost = CarDesign.entries
-            .filter { it.id !in unlockedDesigns }
-            .minOfOrNull { it.cost } ?: Int.MAX_VALUE
-        val nextColorCost = CarColor.entries
-            .filter { it.id !in unlockedColors }
-            .minOfOrNull { it.cost } ?: Int.MAX_VALUE
-        val nextStickerCost = CarSticker.entries
-            .filter { it.id !in unlockedStickers }
-            .minOfOrNull { it.cost } ?: Int.MAX_VALUE
-        return coins >= min(
-            min(nextUpgradeCost, nextCarCost),
-            min(min(nextColorCost, nextStickerCost), COST_TURBO_SINGLE)
-        )
-    }
-}
-
-private fun upgradeCost(currentLevel: Int): Int = when (currentLevel) {
-    1 -> 100
-    2 -> 220
-    3 -> 400
-    4 -> 650
-    else -> Int.MAX_VALUE
-}
-
-data class LobbyPlayer(
-    val slot: Int,
-    val name: String,
-    val design: CarDesign,
-    val color: CarColor,
-    val sticker: CarSticker,
-    val isRemoteHuman: Boolean,
-    val isBot: Boolean = false
-)
-
-data class MatchResult(
-    val rankings: List<RankedPlayer>,
-    val playerRank: Int,
-    val playerTurfPercent: Int,
-    val rankBonus: Int,
-    val turfBonus: Int,
-    val streakBonus: Int,
-    val difficultyMult: Float,
-    val totalCoinsEarned: Int,
-    val difficultyLabel: String,
-    val modeLabel: String
-)
-
-data class RankedPlayer(
-    val slot: Int,
-    val label: String,
-    val color: CarColor,
-    val design: CarDesign,
-    val percent: Int,
-    val isLocalPlayer: Boolean
-)
-
-class Vehicle(
-    val id: Int,
-    var name: String,
-    var isHuman: Boolean,
-    var isLocalControl: Boolean,
-    var design: CarDesign,
-    var color: CarColor,
-    var sticker: CarSticker,
-    var x: Float,
-    var y: Float,
-    var angle: Float,
-    var steerVisual: Float = 0f,
-    var freezeTimer: Float = 0f,
-    var boostTimer: Float = 0f,
-    var megaTimer: Float = 0f,
-    var targetX: Float = ARENA_W / 2f,
-    var targetY: Float = ARENA_H / 2f,
-    var retargetTimer: Float = 0f,
-    var trailTimer: Float = 0f
-)
-
-class PowerUp(
-    var x: Float,
-    var y: Float,
-    val type: PowerUpType,
-    var age: Float = 0f,
-    var pulledByPlayer: Boolean = false
-)
-
-class Shockwave(
-    val x: Float,
-    val y: Float,
-    val color: Color,
-    var radius: Float,
-    val maxRadius: Float,
-    var alpha: Float = 1f,
-    val thickness: Float = 14f
-)
-
-class Particle(
-    var x: Float,
-    var y: Float,
-    var vx: Float,
-    var vy: Float,
-    val color: Color,
-    val size: Float,
-    var life: Float,
-    val maxLife: Float
-)
-
-class FloatingText(
-    var x: Float,
-    var y: Float,
-    val text: String,
-    val color: Color,
-    var life: Float = 1.1f,
-    val maxLife: Float = 1.1f
-)
-
-// ------------------------------------------------------------
-// PASSWORD HASHING & SANITIZATION HELPERS
-// ------------------------------------------------------------
-
-private fun generateSalt(): String {
-    val bytes = ByteArray(16)
-    SecureRandom().nextBytes(bytes)
-    return Base64.encodeToString(bytes, Base64.NO_WRAP)
-}
-
-private fun hashPassword(password: String, salt: String): String {
-    val md = MessageDigest.getInstance("SHA-256")
-    val digest = md.digest("$salt:$password".toByteArray(Charsets.UTF_8))
-    return Base64.encodeToString(digest, Base64.NO_WRAP)
-}
-
-private fun cleanNick(raw: String): String {
-    val stripped = raw.replace(Regex("[|,;\\n\\r]"), "").trim()
-    return if (stripped.isEmpty()) "RACER" else stripped.take(12).uppercase()
-}
-
-private fun shadeColor(c: Color, factor: Float): Color = Color(
-    red = (c.red * factor).coerceIn(0f, 1f),
-    green = (c.green * factor).coerceIn(0f, 1f),
-    blue = (c.blue * factor).coerceIn(0f, 1f),
-    alpha = c.alpha
-)
-
-private fun getLocalIpAddress(): String {
-    try {
-        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return "127.0.0.1"
-        var fallback = ""
-        for (intf in interfaces) {
-            if (!intf.isUp || intf.isLoopback) continue
-            for (addr in intf.inetAddresses) {
-                if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                    val ip = addr.hostAddress ?: continue
-                    if (intf.name.startsWith("wlan") || intf.name.startsWith("ap") || ip.startsWith("192.168.")) {
-                        return ip
-                    }
-                    if (fallback.isEmpty()) fallback = ip
-                }
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        setContent {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = Color(0xFF060811)
+            ) {
+                NeonTurfApp()
             }
         }
-        if (fallback.isNotEmpty()) return fallback
-    } catch (_: Throwable) {
-    }
-    return "Not found"
-}
-
-private fun loadAndSaveAvatar(context: Context, uri: Uri): Bitmap? {
-    return try {
-        val stream = context.contentResolver.openInputStream(uri) ?: return null
-        val decoded = BitmapFactory.decodeStream(stream)
-        stream.close()
-        if (decoded == null) return null
-
-        // Center crop square & scale to 256x256
-        val side = min(decoded.width, decoded.height)
-        val xOff = (decoded.width - side) / 2
-        val yOff = (decoded.height - side) / 2
-        val cropped = Bitmap.createBitmap(decoded, xOff, yOff, side, side)
-        val scaled = Bitmap.createScaledBitmap(cropped, 256, 256, true)
-
-        val outFile = File(context.filesDir, "profile_avatar.jpg")
-        FileOutputStream(outFile).use { fos ->
-            scaled.compress(Bitmap.CompressFormat.JPEG, 88, fos)
-        }
-        if (cropped != decoded && cropped != scaled) cropped.recycle()
-        if (decoded != scaled) decoded.recycle()
-        scaled
-    } catch (_: Throwable) {
-        null
-    }
-}
-
-private fun loadSavedAvatar(context: Context): Bitmap? {
-    return try {
-        val file = File(context.filesDir, "profile_avatar.jpg")
-        if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
-    } catch (_: Throwable) {
-        null
     }
 }
 
 // ------------------------------------------------------------
-// PERSISTENT SAVE MANAGER
+// ROOT APP CONTROLLER
 // ------------------------------------------------------------
 
-class SaveManager(context: Context) {
-    private val prefs = context.getSharedPreferences("neon_turf_v3_prefs", Context.MODE_PRIVATE)
+@Composable
+fun NeonTurfApp() {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
-    fun load(): PlayerProgress {
-        val designs = prefs.getStringSet("unlocked_designs", null)
-            ?.toHashSet()?.apply { add(CarDesign.APEX_GT.id) }
-            ?: setOf(CarDesign.APEX_GT.id)
-        val colors = prefs.getStringSet("unlocked_colors", null)
-            ?.toHashSet()?.apply { add(CarColor.CYAN.id) }
-            ?: setOf(CarColor.CYAN.id)
-        val stickers = prefs.getStringSet("unlocked_stickers", null)
-            ?.toHashSet()?.apply { add(CarSticker.NONE.id) }
-            ?: setOf(CarSticker.NONE.id)
+    val saveManager = remember { SaveManager(context) }
+    val audio = remember { SynthAudio() }
+    val arena = remember { ArenaSimulation() }
+    val nearby = remember { NearbyMultiplayer(context) }
+    val nearbyState by nearby.state.collectAsState()
 
-        return PlayerProgress(
-            isLoggedIn = prefs.getBoolean("logged_in", false),
-            email = prefs.getString("email", "") ?: "",
-            passwordHash = prefs.getString("pw_hash", "") ?: "",
-            passwordSalt = prefs.getString("pw_salt", "") ?: "",
-            nickname = prefs.getString("nickname", "RACER") ?: "RACER",
-            hasProfilePic = prefs.getBoolean("has_pic", false),
-            firebaseUrl = prefs.getString("firebase_url", "") ?: "",
-            coins = prefs.getInt("coins", 220),
-            turboCharges = prefs.getInt("turbo_charges", 1),
-            freezeCharges = prefs.getInt("freeze_charges", 1),
-            wins = prefs.getInt("wins", 0),
-            matches = prefs.getInt("matches", 0),
-            streak = prefs.getInt("streak", 0),
-            bestTurf = prefs.getInt("best_turf", 0),
-            soundEnabled = prefs.getBoolean("sound_enabled", true),
-            selectedDesign = CarDesign.fromId(prefs.getString("selected_design", CarDesign.APEX_GT.id)),
-            selectedColor = CarColor.fromId(prefs.getString("selected_color", CarColor.CYAN.id)),
-            selectedSticker = CarSticker.fromId(prefs.getString("selected_sticker", CarSticker.NONE.id)),
-            unlockedDesigns = designs,
-            unlockedColors = colors,
-            unlockedStickers = stickers,
-            upgradeEngine = prefs.getInt("up_engine", 1).coerceIn(1, MAX_UPGRADE_LEVEL),
-            upgradeWidth = prefs.getInt("up_width", 1).coerceIn(1, MAX_UPGRADE_LEVEL),
-            upgradeNitro = prefs.getInt("up_nitro", 1).coerceIn(1, MAX_UPGRADE_LEVEL),
-            upgradeMagnet = prefs.getInt("up_magnet", 1).coerceIn(1, MAX_UPGRADE_LEVEL)
+    var progress by remember { mutableStateOf(saveManager.load()) }
+    var avatarBitmap by remember { mutableStateOf(AvatarStore.loadAvatarBitmap(context)) }
+    val peerAvatars = remember { mutableStateMapOf<Int, Bitmap>() }
+
+    var screen by remember {
+        mutableStateOf(if (progress.profileCompleted) GameScreen.MENU else GameScreen.WELCOME)
+    }
+    var playMode by remember { mutableStateOf(PlayMode.SOLO) }
+    var difficulty by remember { mutableStateOf(Difficulty.PRO) }
+    var lastResult by remember { mutableStateOf<MatchResult?>(null) }
+    var pendingNearbyAction by remember { mutableStateOf<String?>(null) }
+    var permissionNotice by remember { mutableStateOf<String?>(null) }
+
+    val currentProgress by rememberUpdatedState(progress)
+    val currentDifficulty by rememberUpdatedState(difficulty)
+    val currentScreen by rememberUpdatedState(screen)
+
+    fun syncNearbyProfile(p: PlayerProgress) {
+        nearby.updateLocalProfile(
+            nickname = p.nickname,
+            designId = p.selectedDesign.id,
+            colorId = p.selectedColor.id,
+            stickerId = p.selectedSticker.id,
+            engineLv = p.upgradeEngine,
+            widthLv = p.upgradeWidth,
+            nitroLv = p.upgradeNitro,
+            magnetLv = p.upgradeMagnet,
+            avatarBytes = AvatarStore.loadAvatarBytesForNet(context)
         )
     }
 
-    fun save(p: PlayerProgress) {
-        prefs.edit()
-            .putBoolean("logged_in", p.isLoggedIn)
-            .putString("email", p.email)
-            .putString("pw_hash", p.passwordHash)
-            .putString("pw_salt", p.passwordSalt)
-            .putString("nickname", p.nickname)
-            .putBoolean("has_pic", p.hasProfilePic)
-            .putString("firebase_url", p.firebaseUrl)
-            .putInt("coins", p.coins)
-            .putInt("turbo_charges", p.turboCharges)
-            .putInt("freeze_charges", p.freezeCharges)
-            .putInt("wins", p.wins)
-            .putInt("matches", p.matches)
-            .putInt("streak", p.streak)
-            .putInt("best_turf", p.bestTurf)
-            .putBoolean("sound_enabled", p.soundEnabled)
-            .putString("selected_design", p.selectedDesign.id)
-            .putString("selected_color", p.selectedColor.id)
-            .putString("selected_sticker", p.selectedSticker.id)
-            .putStringSet("unlocked_designs", HashSet(p.unlockedDesigns))
-            .putStringSet("unlocked_colors", HashSet(p.unlockedColors))
-            .putStringSet("unlocked_stickers", HashSet(p.unlockedStickers))
-            .putInt("up_engine", p.upgradeEngine)
-            .putInt("up_width", p.upgradeWidth)
-            .putInt("up_nitro", p.upgradeNitro)
-            .putInt("up_magnet", p.upgradeMagnet)
-            .apply()
+    fun updateProgress(next: PlayerProgress) {
+        progress = next
+        saveManager.save(next)
+        syncNearbyProfile(next)
     }
-}
 
-// ------------------------------------------------------------
-// MULTIPLAYER NETWORK MANAGER (WI-FI LAN / BLUETOOTH / INTERNET RTDB)
-// ------------------------------------------------------------
-
-class NetManager {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val incoming = ConcurrentLinkedQueue<String>()
-    private val running = AtomicBoolean(false)
-
-    @Volatile var role: String = "NONE" // NONE, HOST, CLIENT
-    @Volatile var activeType: ConnectivityType = ConnectivityType.WIFI
-    @Volatile var status: String = "Ready"
-    @Volatile var localSlot: Int = 0
-    @Volatile var discoveredHosts: List<Pair<String, String>> = emptyList() // (hostName, ip)
-    @Volatile var lobbyRoster: List<LobbyPlayer> = emptyList()
-    @Volatile var matchStartSignal: Boolean = false
-
-    private var serverSocket: ServerSocket? = null
-    private var btServerSocket: BluetoothServerSocket? = null
-    private var udpBeaconSocket: DatagramSocket? = null
-    private var udpListenSocket: DatagramSocket? = null
-    private var clientWriter: PrintWriter? = null
-    private var clientSocket: Socket? = null
-    private var btClientSocket: BluetoothSocket? = null
-    private val hostWriters = ConcurrentHashMap<Int, PrintWriter>()
-    private val remoteInputMap = ConcurrentHashMap<Int, Triple<Float, Float, String>>() // dx, dy, action
-    private val slotRosterMap = ConcurrentHashMap<Int, LobbyPlayer>()
-    private var nextSlot = AtomicInteger(1)
-
-    // Firebase RTDB REST state (Internet mode)
-    @Volatile private var inetBaseUrl: String = ""
-    @Volatile private var inetRoomCode: String = ""
-
-    fun pollMessages(): List<String> {
-        val list = ArrayList<String>()
-        while (true) {
-            val m = incoming.poll() ?: break
-            list.add(m)
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null && AvatarStore.saveAvatarFromUri(context, uri)) {
+            avatarBitmap = AvatarStore.loadAvatarBitmap(context)
+            syncNearbyProfile(currentProgress)
+            audio.playClick()
         }
-        return list
     }
 
-    fun consumeRemoteInput(slot: Int): Triple<Float, Float, String> {
-        val current = remoteInputMap[slot] ?: return Triple(0f, 0f, "NONE")
-        if (current.third != "NONE") {
-            remoteInputMap[slot] = Triple(current.first, current.second, "NONE")
-        }
-        return current
-    }
-
-    fun startWifiHost(hostPlayer: LobbyPlayer) {
-        stop()
-        role = "HOST"
-        activeType = ConnectivityType.WIFI
-        localSlot = 0
-        running.set(true)
-        slotRosterMap.clear()
-        slotRosterMap[0] = hostPlayer
-        syncRosterSnapshot()
-        val ip = getLocalIpAddress()
-        status = "Hosting on Wi-Fi • IP: $ip"
-
-        // TCP Accept loop
-        scope.launch {
-            try {
-                val ss = ServerSocket(WIFI_TCP_PORT)
-                serverSocket = ss
-                while (running.get()) {
-                    val sock = ss.accept()
-                    handleAcceptedStream(sock.getInputStream().bufferedReader(), PrintWriter(sock.getOutputStream(), true))
-                }
-            } catch (e: Throwable) {
-                if (running.get()) status = "Wi-Fi Host closed: ${e.message ?: "error"}"
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val allGranted = results.values.all { it }
+        val action = pendingNearbyAction
+        pendingNearbyAction = null
+        if (allGranted) {
+            permissionNotice = null
+            if (action == "HOST") {
+                syncNearbyProfile(currentProgress)
+                peerAvatars.clear()
+                screen = GameScreen.LOBBY
+                nearby.startHosting()
+            } else if (action == "JOIN") {
+                syncNearbyProfile(currentProgress)
+                peerAvatars.clear()
+                screen = GameScreen.LOBBY
+                nearby.startDiscovery()
             }
-        }
-
-        // UDP Discovery Beacon (helps phones on same Wi-Fi/Hotspot auto-find room)
-        scope.launch {
-            try {
-                val ds = DatagramSocket()
-                ds.broadcast = true
-                udpBeaconSocket = ds
-                while (running.get()) {
-                    val payload = "NEONTURF|${cleanNick(hostPlayer.name)}|${getLocalIpAddress()}".toByteArray(Charsets.UTF_8)
-                    val pkt = DatagramPacket(payload, payload.size, InetAddress.getByName("255.255.255.255"), WIFI_UDP_PORT)
-                    try { ds.send(pkt) } catch (_: Throwable) {}
-                    Thread.sleep(1100)
-                }
-            } catch (_: Throwable) {
-            }
+        } else {
+            permissionNotice = "Allow Nearby Wi-Fi & Bluetooth permissions to play locally."
         }
     }
 
-    fun startWifiDiscovery() {
-        if (role == "HOST") return
-        activeType = ConnectivityType.WIFI
-        running.set(true)
-        status = "Scanning Wi-Fi for hosted rooms..."
-        scope.launch {
-            val found = LinkedHashMap<String, String>()
-            try {
-                val ds = DatagramSocket(WIFI_UDP_PORT)
-                ds.soTimeout = 1500
-                udpListenSocket = ds
-                val buf = ByteArray(256)
-                while (running.get() && role != "CLIENT") {
-                    try {
-                        val pkt = DatagramPacket(buf, buf.size)
-                        ds.receive(pkt)
-                        val msg = String(pkt.data, 0, pkt.length, Charsets.UTF_8)
-                        val parts = msg.split("|")
-                        if (parts.size >= 3 && parts[0] == "NEONTURF") {
-                            val ip = if (parts[2] == "Not found") pkt.address.hostAddress ?: "" else parts[2]
-                            if (ip.isNotEmpty()) {
-                                found[ip] = parts[1]
-                                discoveredHosts = found.entries.map { it.value to it.key }
-                            }
-                        }
-                    } catch (_: Throwable) {
-                    }
-                }
-            } catch (_: Throwable) {
-            }
+    fun launchNearby(action: String) {
+        audio.playClick()
+        if (nearby.hasPermissions()) {
+            permissionNotice = null
+            syncNearbyProfile(currentProgress)
+            peerAvatars.clear()
+            screen = GameScreen.LOBBY
+            if (action == "HOST") nearby.startHosting() else nearby.startDiscovery()
+        } else {
+            pendingNearbyAction = action
+            permissionLauncher.launch(NearbyMultiplayer.requiredPermissions())
         }
     }
 
-    fun joinWifiHost(ip: String, me: LobbyPlayer) {
-        stop()
-        role = "CLIENT"
-        activeType = ConnectivityType.WIFI
-        running.set(true)
-        status = "Connecting to $ip..."
-        scope.launch {
-            try {
-                val sock = Socket(ip.trim(), WIFI_TCP_PORT)
-                clientSocket = sock
-                val writer = PrintWriter(sock.getOutputStream(), true)
-                val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
-                clientWriter = writer
-                writer.println("HELLO|${cleanNick(me.name)}|${me.design.id}|${me.color.id}|${me.sticker.id}")
-                status = "Connected! Waiting for host to start..."
-                readClientLoop(reader)
-            } catch (e: Throwable) {
-                status = "Wi-Fi connect failed: ${e.message ?: "Check IP & Wi-Fi"}"
-                role = "NONE"
-            }
-        }
+    fun startSoloRace() {
+        audio.playClick()
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        nearby.leaveSession()
+        peerAvatars.clear()
+        arena.reset(demo = false, progress = currentProgress, diff = currentDifficulty)
+        screen = GameScreen.PLAYING
     }
 
-    @SuppressLint("MissingPermission")
-    fun startBluetoothHost(adapter: BluetoothAdapter?, hostPlayer: LobbyPlayer) {
-        if (adapter == null || !adapter.isEnabled) {
-            status = "Turn on Bluetooth first"
-            return
+    fun goHome(leaveNet: Boolean = true) {
+        audio.playClick()
+        if (leaveNet && (nearbyState.role != NetRole.NONE || nearbyState.phase != NetPhase.IDLE)) {
+            nearby.leaveSession()
         }
-        stop()
-        role = "HOST"
-        activeType = ConnectivityType.BLUETOOTH
-        localSlot = 0
-        running.set(true)
-        slotRosterMap.clear()
-        slotRosterMap[0] = hostPlayer
-        syncRosterSnapshot()
-        status = "Hosting Bluetooth • Waiting for paired phones..."
+        arena.reset(demo = true, progress = currentProgress, diff = currentDifficulty)
+        screen = GameScreen.MENU
+    }
 
-        scope.launch {
-            try {
-                val bss = adapter.listenUsingRfcommWithServiceRecord(BT_SERVICE_NAME, BT_APP_UUID)
-                btServerSocket = bss
-                while (running.get() && nextSlot.get() < 4) {
-                    val sock = bss.accept()
-                    handleAcceptedStream(
-                        BufferedReader(InputStreamReader(sock.inputStream)),
-                        PrintWriter(sock.outputStream, true)
+    LaunchedEffect(progress.soundEnabled) {
+        audio.enabled = progress.soundEnabled
+    }
+
+    LaunchedEffect(Unit) {
+        syncNearbyProfile(progress)
+        arena.reset(demo = true, progress = progress, diff = difficulty)
+    }
+
+    DisposableEffect(Unit) {
+        val listener = object : NearbyGameListener {
+            override fun onMatchStart(roster: List<PeerProfile>, mySlot: Int, roundSec: Float) {
+                mainHandler.post {
+                    val isHost = (mySlot == 0)
+                    arena.reset(
+                        demo = false,
+                        progress = currentProgress,
+                        diff = currentDifficulty,
+                        multiplayerRoster = roster,
+                        mySlot = mySlot,
+                        hostAuthoritative = isHost,
+                        roundSec = roundSec
                     )
+                    audio.playCountdown(false)
+                    screen = GameScreen.PLAYING
                 }
-            } catch (e: Throwable) {
-                if (running.get()) status = "Bluetooth Host stopped: ${e.message ?: "error"}"
             }
-        }
-    }
 
-    @SuppressLint("MissingPermission")
-    fun joinBluetoothDevice(device: BluetoothDevice, me: LobbyPlayer) {
-        stop()
-        role = "CLIENT"
-        activeType = ConnectivityType.BLUETOOTH
-        running.set(true)
-        status = "Connecting to ${device.name ?: "phone"}..."
-        scope.launch {
-            try {
-                val sock = device.createRfcommSocketToServiceRecord(BT_APP_UUID)
-                btClientSocket = sock
-                sock.connect()
-                val writer = PrintWriter(sock.outputStream, true)
-                val reader = BufferedReader(InputStreamReader(sock.inputStream))
-                clientWriter = writer
-                writer.println("HELLO|${cleanNick(me.name)}|${me.design.id}|${me.color.id}|${me.sticker.id}")
-                status = "Connected via Bluetooth! Waiting for host..."
-                readClientLoop(reader)
-            } catch (e: Throwable) {
-                status = "BT failed: Make sure host started first"
-                role = "NONE"
-            }
-        }
-    }
-
-    fun startInternetHost(baseUrl: String, roomCode: String, hostPlayer: LobbyPlayer) {
-        val cleanUrl = baseUrl.trim().trimEnd('/')
-        if (!cleanUrl.startsWith("https://")) {
-            status = "Enter a valid https:// Firebase RTDB URL"
-            return
-        }
-        val code = roomCode.trim().uppercase().take(8).ifEmpty { "NT${Random.nextInt(10, 99)}" }
-        stop()
-        role = "HOST"
-        activeType = ConnectivityType.INTERNET
-        inetBaseUrl = cleanUrl
-        inetRoomCode = code
-        localSlot = 0
-        running.set(true)
-        slotRosterMap.clear()
-        slotRosterMap[0] = hostPlayer
-        syncRosterSnapshot()
-        status = "Online Room $code • Ready"
-
-        scope.launch {
-            httpPut("$inetBaseUrl/neonturf/$inetRoomCode/state.json", JSONObject().put("v", "LOBBY|${encodeRoster()}").toString())
-            while (running.get()) {
-                try {
-                    val body = httpGet("$inetBaseUrl/neonturf/$inetRoomCode/joins.json")
-                    if (body != null && body != "null" && body.startsWith("{")) {
-                        val obj = JSONObject(body)
-                        val keys = obj.keys()
-                        while (keys.hasNext()) {
-                            val k = keys.next()
-                            val j = obj.optJSONObject(k) ?: continue
-                            val n = cleanNick(j.optString("n", "RIVAL"))
-                            if (slotRosterMap.values.none { it.name == n } && nextSlot.get() < 4) {
-                                val slot = nextSlot.getAndIncrement()
-                                slotRosterMap[slot] = LobbyPlayer(
-                                    slot = slot,
-                                    name = n,
-                                    design = CarDesign.fromId(j.optString("d")),
-                                    color = CarColor.fromId(j.optString("c")),
-                                    sticker = CarSticker.fromId(j.optString("s")),
-                                    isRemoteHuman = true
-                                )
-                                syncRosterSnapshot()
+            override fun onClientInput(input: NetClientInput) {
+                mainHandler.post {
+                    if (currentScreen == GameScreen.PLAYING && arena.isMultiplayer && arena.isHostAuthoritative) {
+                        arena.applyRemoteInput(input) { ev ->
+                            nearby.broadcastEvent(NetGameEvent(ev.type, ev.slot, ev.x, ev.y))
+                            if (ev.type == "NITRO" || ev.type == "FREEZE") {
+                                if (ev.type == "FREEZE") audio.playFreeze()
                             }
-                            val dx = j.optDouble("dx", 0.0).toFloat()
-                            val dy = j.optDouble("dy", 0.0).toFloat()
-                            val act = j.optString("act", "NONE")
-                            val sIdx = slotRosterMap.entries.firstOrNull { it.value.name == n }?.key
-                            if (sIdx != null) remoteInputMap[sIdx] = Triple(dx, dy, act)
                         }
                     }
-                } catch (_: Throwable) {
                 }
-                Thread.sleep(160)
             }
+
+            override fun onHostSnapshot(snapshot: NetSnapshot) {
+                mainHandler.post {
+                    if (currentScreen == GameScreen.PLAYING && arena.isMultiplayer && !arena.isHostAuthoritative) {
+                        arena.applySnapshot(snapshot)
+                    }
+                }
+            }
+
+            override fun onGameEvent(event: NetGameEvent) {
+                mainHandler.post {
+                    if (currentScreen == GameScreen.PLAYING && arena.isMultiplayer && !arena.isHostAuthoritative) {
+                        arena.applyRemoteEvent(event)
+                        when (event.type) {
+                            "BOOM" -> audio.playBomb()
+                            "NITRO" -> if (event.slot == arena.localSlot) audio.playBoost()
+                            "FREEZE" -> audio.playFreeze()
+                            "MEGA" -> if (event.slot == arena.localSlot) audio.playMega()
+                        }
+                    }
+                }
+            }
+
+            override fun onPeerAvatar(slot: Int, jpegBytes: ByteArray) {
+                val bmp = AvatarStore.decodeAvatarBytes(jpegBytes) ?: return
+                mainHandler.post {
+                    peerAvatars[slot] = bmp
+                }
+            }
+        }
+        nearby.setListener(listener)
+        onDispose {
+            nearby.setListener(null)
+            nearby.leaveSession()
+            audio.release()
         }
     }
 
-    fun joinInternetRoom(baseUrl: String, roomCode: String, me: LobbyPlayer) {
-        val cleanUrl = baseUrl.trim().trimEnd('/')
-        if (!cleanUrl.startsWith("https://")) {
-            status = "Enter a valid https:// Firebase RTDB URL"
-            return
-        }
-        val code = roomCode.trim().uppercase().take(8)
-        if (code.isEmpty()) {
-            status = "Enter the Host's Room Code"
-            return
-        }
-        stop()
-        role = "CLIENT"
-        activeType = ConnectivityType.INTERNET
-        inetBaseUrl = cleanUrl
-        inetRoomCode = code
-        running.set(true)
-        status = "Joining Online Room $code..."
-        scope.launch {
-            val safeKey = cleanNick(me.name)
-            httpPut(
-                "$inetBaseUrl/neonturf/$inetRoomCode/joins/$safeKey.json",
-                JSONObject()
-                    .put("n", safeKey)
-                    .put("d", me.design.id)
-                    .put("c", me.color.id)
-                    .put("s", me.sticker.id)
-                    .put("dx", 0.0).put("dy", 0.0).put("act", "NONE").toString()
+    when (screen) {
+        GameScreen.WELCOME -> {
+            WelcomeProfileScreen(
+                progress = progress,
+                avatarBitmap = avatarBitmap,
+                onPickAvatar = {
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                onClearAvatar = {
+                    AvatarStore.clearAvatar(context)
+                    avatarBitmap = null
+                    syncNearbyProfile(progress)
+                    audio.playClick()
+                },
+                onComplete = { updated ->
+                    updateProgress(updated)
+                    audio.playUpgrade()
+                    arena.reset(demo = true, progress = updated, diff = difficulty)
+                    screen = GameScreen.MENU
+                },
+                onCancel = if (progress.profileCompleted) {
+                    { goHome(leaveNet = false) }
+                } else null
             )
-            while (running.get()) {
-                try {
-                    val raw = httpGet("$inetBaseUrl/neonturf/$inetRoomCode/state.json")
-                    if (raw != null && raw != "null" && raw.startsWith("{")) {
-                        val v = JSONObject(raw).optString("v", "")
-                        if (v.isNotEmpty()) {
-                            handleClientLine(v)
-                            status = "Online Room $code • Synced"
-                        }
-                    }
-                } catch (_: Throwable) {
-                }
-                Thread.sleep(160)
-            }
         }
-    }
 
-    private fun handleAcceptedStream(reader: BufferedReader, writer: PrintWriter) {
-        scope.launch {
-            var assigned = -1
-            try {
-                while (running.get()) {
-                    val line = reader.readLine() ?: break
-                    val parts = line.split("|")
-                    if (parts[0] == "HELLO" && parts.size >= 5) {
-                        val slot = nextSlot.getAndIncrement()
-                        if (slot >= 4) {
-                            writer.println("FULL")
-                            break
-                        }
-                        assigned = slot
-                        val p = LobbyPlayer(
-                            slot = slot,
-                            name = cleanNick(parts[1]),
-                            design = CarDesign.fromId(parts[2]),
-                            color = CarColor.fromId(parts[3]),
-                            sticker = CarSticker.fromId(parts[4]),
-                            isRemoteHuman = true
-                        )
-                        slotRosterMap[slot] = p
-                        hostWriters[slot] = writer
-                        writer.println("ASSIGN|$slot")
-                        syncRosterSnapshot()
-                        broadcast("LOBBY|${encodeRoster()}")
-                        status = "${slotRosterMap.size} player(s) in lobby"
-                    } else if (parts[0] == "IN" && parts.size >= 5) {
-                        val s = parts[1].toIntOrNull() ?: assigned
-                        val dx = parts[2].toFloatOrNull() ?: 0f
-                        val dy = parts[3].toFloatOrNull() ?: 0f
-                        val act = parts[4]
-                        if (s in 1..3) remoteInputMap[s] = Triple(dx, dy, act)
-                    }
+        GameScreen.MENU -> {
+            HomeScreen(
+                arena = arena,
+                progress = progress,
+                avatarBitmap = avatarBitmap,
+                playMode = playMode,
+                difficulty = difficulty,
+                permissionNotice = permissionNotice,
+                onSelectMode = {
+                    audio.playClick()
+                    playMode = it
+                },
+                onSelectDifficulty = {
+                    audio.playClick()
+                    difficulty = it
+                },
+                onToggleSound = {
+                    val toggled = progress.copy(soundEnabled = !progress.soundEnabled)
+                    updateProgress(toggled)
+                    if (toggled.soundEnabled) audio.playClick()
+                },
+                onEditProfile = {
+                    audio.playClick()
+                    screen = GameScreen.WELCOME
+                },
+                onRaceSolo = { startSoloRace() },
+                onHostLocal = { launchNearby("HOST") },
+                onJoinLocal = { launchNearby("JOIN") },
+                onOpenGarage = {
+                    audio.playClick()
+                    screen = GameScreen.GARAGE
                 }
-            } catch (_: Throwable) {
-            } finally {
-                if (assigned in 1..3) {
-                    hostWriters.remove(assigned)
-                    slotRosterMap.remove(assigned)
-                    syncRosterSnapshot()
-                    broadcast("LOBBY|${encodeRoster()}")
+            )
+        }
+
+        GameScreen.LOBBY -> {
+            LobbyScreen(
+                nearbyState = nearbyState,
+                progress = progress,
+                localAvatar = avatarBitmap,
+                peerAvatars = peerAvatars,
+                onJoinRoom = { endpointId ->
+                    audio.playClick()
+                    nearby.joinRoom(endpointId)
+                },
+                onRetryScan = {
+                    audio.playClick()
+                    nearby.startDiscovery()
+                },
+                onRetryHost = {
+                    audio.playClick()
+                    nearby.startHosting()
+                },
+                onToggleReady = { ready ->
+                    audio.playClick()
+                    nearby.setClientReady(ready)
+                },
+                onStartMatch = {
+                    audio.playClick()
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    nearby.broadcastMatchStart(ROUND_DURATION_SEC)
+                },
+                onLeave = { goHome(leaveNet = true) }
+            )
+        }
+
+        GameScreen.GARAGE -> {
+            GarageScreen(
+                progress = progress,
+                audio = audio,
+                onUpdateProgress = { updateProgress(it) },
+                onBack = { goHome(leaveNet = false) },
+                onRace = {
+                    playMode = PlayMode.SOLO
+                    startSoloRace()
                 }
-            }
+            )
         }
-    }
 
-    private fun readClientLoop(reader: BufferedReader) {
-        try {
-            while (running.get()) {
-                val line = reader.readLine() ?: break
-                handleClientLine(line)
-            }
-        } catch (_: Throwable) {
-        } finally {
-            if (running.get()) status = "Disconnected from host"
-        }
-    }
-
-    private fun handleClientLine(line: String) {
-        val parts = line.split("|")
-        when (parts[0]) {
-            "ASSIGN" -> if (parts.size >= 2) localSlot = parts[1].toIntOrNull() ?: 1
-            "LOBBY" -> if (parts.size >= 2) {
-                val parsed = decodeRoster(parts[1])
-                if (parsed.isNotEmpty()) lobbyRoster = parsed
-            }
-            "START" -> {
-                if (parts.size >= 2) {
-                    val parsed = decodeRoster(parts[1])
-                    if (parsed.isNotEmpty()) lobbyRoster = parsed
-                }
-                matchStartSignal = true
-                incoming.add(line)
-            }
-            "STATE", "END" -> incoming.add(line)
-        }
-    }
-
-    fun sendClientInput(dx: Float, dy: Float, action: String, meName: String) {
-        if (role != "CLIENT") return
-        val msg = "IN|$localSlot|${"%.2f".format(dx)}|${"%.2f".format(dy)}|$action"
-        if (activeType == ConnectivityType.INTERNET) {
-            val safeKey = cleanNick(meName)
-            scope.launch {
-                try {
-                    httpPut(
-                        "$inetBaseUrl/neonturf/$inetRoomCode/joins/$safeKey.json",
-                        JSONObject().put("n", safeKey).put("dx", dx.toDouble()).put("dy", dy.toDouble()).put("act", action).toString()
+        GameScreen.PLAYING -> {
+            GamePlayScreen(
+                arena = arena,
+                progress = progress,
+                nearby = nearby,
+                audio = audio,
+                onUpdateProgress = { updateProgress(it) },
+                onExit = { goHome(leaveNet = true) },
+                onMatchComplete = { result ->
+                    val won = result.playerRank == 1
+                    val updated = currentProgress.copy(
+                        coins = currentProgress.coins + result.totalCoinsEarned,
+                        matches = currentProgress.matches + 1,
+                        wins = if (won) currentProgress.wins + 1 else currentProgress.wins,
+                        streak = if (won) currentProgress.streak + 1 else 0,
+                        bestTurf = max(currentProgress.bestTurf, result.playerTurfPercent)
                     )
-                } catch (_: Throwable) {
+                    updateProgress(updated)
+                    lastResult = result
+                    if (won) audio.playWin() else audio.playFinish()
+                    screen = GameScreen.GAME_OVER
                 }
-            }
-        } else {
-            scope.launch {
-                try {
-                    clientWriter?.println(msg)
-                } catch (_: Throwable) {
-                }
-            }
+            )
         }
-    }
 
-    fun broadcast(line: String) {
-        if (role != "HOST") return
-        if (activeType == ConnectivityType.INTERNET) {
-            scope.launch {
-                try {
-                    httpPut("$inetBaseUrl/neonturf/$inetRoomCode/state.json", JSONObject().put("v", line).toString())
-                } catch (_: Throwable) {
-                }
-            }
-        } else {
-            hostWriters.values.forEach { w ->
-                scope.launch {
-                    try { w.println(line) } catch (_: Throwable) {}
-                }
-            }
+        GameScreen.GAME_OVER -> {
+            GameOverScreen(
+                arena = arena,
+                result = lastResult,
+                progress = progress,
+                localAvatar = avatarBitmap,
+                peerAvatars = peerAvatars,
+                onPlayAgain = {
+                    nearby.leaveSession()
+                    startSoloRace()
+                },
+                onGarage = {
+                    nearby.leaveSession()
+                    audio.playClick()
+                    screen = GameScreen.GARAGE
+                },
+                onHome = { goHome(leaveNet = true) }
+            )
         }
-    }
-
-    fun encodeRoster(): String {
-        return slotRosterMap.values.sortedBy { it.slot }
-            .joinToString(";") { "${it.slot},${cleanNick(it.name)},${it.design.id},${it.color.id},${it.sticker.id},${if (it.isRemoteHuman) 1 else 0}" }
-    }
-
-    private fun decodeRoster(encoded: String): List<LobbyPlayer> {
-        val out = ArrayList<LobbyPlayer>()
-        for (entry in encoded.split(";")) {
-            val f = entry.split(",")
-            if (f.size >= 6) {
-                out.add(
-                    LobbyPlayer(
-                        slot = f[0].toIntOrNull() ?: continue,
-                        name = cleanNick(f[1]),
-                        design = CarDesign.fromId(f[2]),
-                        color = CarColor.fromId(f[3]),
-                        sticker = CarSticker.fromId(f[4]),
-                        isRemoteHuman = f[5] == "1"
-                    )
-                )
-            }
-        }
-        return out
-    }
-
-    private fun syncRosterSnapshot() {
-        lobbyRoster = slotRosterMap.values.sortedBy { it.slot }
-    }
-
-    private fun httpPut(urlStr: String, body: String) {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection)
-        conn.requestMethod = "PUT"
-        conn.connectTimeout = 3500
-        conn.readTimeout = 3500
-        conn.doOutput = true
-        conn.setRequestProperty("Content-Type", "application/json")
-        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-        conn.responseCode
-        conn.disconnect()
-    }
-
-    private fun httpGet(urlStr: String): String? {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection)
-        conn.requestMethod = "GET"
-        conn.connectTimeout = 3500
-        conn.readTimeout = 3500
-        val res = if (conn.responseCode in 200..299) {
-            conn.inputStream.bufferedReader().use { it.readText() }
-        } else null
-        conn.disconnect()
-        return res
-    }
-
-    fun stop() {
-        running.set(false)
-        matchStartSignal = false
-        try { serverSocket?.close() } catch (_: Throwable) {}
-        try { btServerSocket?.close() } catch (_: Throwable) {}
-        try { udpBeaconSocket?.close() } catch (_: Throwable) {}
-        try { udpListenSocket?.close() } catch (_: Throwable) {}
-        try { clientSocket?.close() } catch (_: Throwable) {}
-        try { btClientSocket?.close() } catch (_: Throwable) {}
-        serverSocket = null
-        btServerSocket = null
-        udpBeaconSocket = null
-        udpListenSocket = null
-        clientSocket = null
-        btClientSocket = null
-        clientWriter = null
-        hostWriters.clear()
-        remoteInputMap.clear()
-        slotRosterMap.clear()
-        discoveredHosts = emptyList()
-        nextSlot.set(1)
-        role = "NONE"
-        localSlot = 0
-    }
-
-    fun release() {
-        stop()
-        scope.cancel()
     }
 }
 
 // ------------------------------------------------------------
-// ZERO-ASSET PROCEDURAL SYNTH AUDIO
+// SHARED AVATAR & CHIP COMPONENTS
 // ------------------------------------------------------------
 
-class SynthAudio {
-    private val sampleRate = 22050
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val activeTracks = AtomicInteger(0)
+@Composable
+private fun AvatarCircle(
+    bitmap: Bitmap?,
+    name: String,
+    borderColor: Color,
+    size: Dp,
+    onClick: (() -> Unit)? = null
+) {
+    val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "R"
+    val baseMod = Modifier
+        .size(size)
+        .clip(CircleShape)
+        .background(Color(0xFF131B33))
+        .border(2.dp, borderColor, CircleShape)
+    val finalMod = if (onClick != null) baseMod.clickable { onClick() } else baseMod
 
-    var enabled: Boolean = true
-
-    fun playClick() = playTone(760.0, 980.0, 55, 0.22f, false)
-    fun playUpgrade() = playSequence(listOf(523.0 to 70, 659.0 to 70, 784.0 to 120), 0.30f)
-    fun playCountdown(isGo: Boolean) {
-        if (isGo) playTone(660.0, 990.0, 220, 0.35f, false)
-        else playTone(440.0, 420.0, 110, 0.26f, false)
-    }
-    fun playBomb() = playTone(165.0, 42.0, 270, 0.42f, true)
-    fun playBoost() = playTone(260.0, 820.0, 230, 0.28f, false)
-    fun playFreeze() = playTone(1240.0, 480.0, 240, 0.26f, false)
-    fun playMega() = playSequence(listOf(440.0 to 65, 587.0 to 65, 880.0 to 130), 0.28f)
-    fun playWin() = playSequence(listOf(523.0 to 90, 659.0 to 90, 784.0 to 90, 1046.0 to 220), 0.32f)
-    fun playFinish() = playSequence(listOf(392.0 to 120, 330.0 to 120, 261.0 to 220), 0.28f)
-
-    private fun playTone(startHz: Double, endHz: Double, ms: Int, volume: Float, addNoise: Boolean) {
-        if (!enabled || activeTracks.get() >= 5) return
-        scope.launch {
-            val count = (sampleRate * (ms / 1000.0)).toInt().coerceAtLeast(1)
-            val data = ShortArray(count)
-            var phase = 0.0
-            for (i in 0 until count) {
-                val t = i.toFloat() / count
-                val freq = startHz + (endHz - startHz) * t
-                phase += 2.0 * PI * freq / sampleRate
-                val env = (1f - t).pow(1.25f) * volume
-                val wave = if (addNoise) sin(phase) * 0.65 + (Random.nextDouble() * 2.0 - 1.0) * 0.35
-                else sin(phase)
-                data[i] = (wave * env * 28000.0).toInt().coerceIn(-32767, 32767).toShort()
-            }
-            emitPcm(data, ms)
+    Box(modifier = finalMod, contentAlignment = Alignment.Center) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "Avatar",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                text = initial,
+                color = borderColor,
+                fontWeight = FontWeight.Black,
+                fontSize = (size.value * 0.42f).sp
+            )
         }
-    }
-
-    private fun playSequence(notes: List<Pair<Double, Int>>, volume: Float) {
-        if (!enabled || activeTracks.get() >= 5) return
-        scope.launch {
-            val totalSamples = notes.sumOf { (sampleRate * (it.second / 1000.0)).toInt() }
-            val data = ShortArray(totalSamples.coerceAtLeast(1))
-            var idx = 0
-            var totalMs = 0
-            for ((hz, ms) in notes) {
-                val count = (sampleRate * (ms / 1000.0)).toInt()
-                totalMs += ms
-                var phase = 0.0
-                for (i in 0 until count) {
-                    if (idx >= data.size) break
-                    val t = i.toFloat() / count
-                    phase += 2.0 * PI * hz / sampleRate
-                    val env = min(1f, i / 80f) * (1f - t * 0.7f) * volume
-                    data[idx++] = (sin(phase) * env * 28000.0).toInt().coerceIn(-32767, 32767).toShort()
-                }
-            }
-            emitPcm(data, totalMs)
-        }
-    }
-
-    private fun emitPcm(data: ShortArray, durationMs: Int) {
-        activeTracks.incrementAndGet()
-        var track: AudioTrack? = null
-        try {
-            track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_GAME)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .setBufferSizeInBytes(data.size * 2)
-                .build()
-            track.write(data, 0, data.size)
-            track.play()
-            Thread.sleep((durationMs + 50).toLong())
-        } catch (_: Throwable) {
-        } finally {
-            try {
-                track?.stop()
-                track?.release()
-            } catch (_: Throwable) {}
-            activeTracks.decrementAndGet()
-        }
-    }
-
-    fun release() {
-        scope.cancel()
     }
 }
 
-// ------------------------------------------------------------
-// ARENA SIMULATION ENGINE
-// ------------------------------------------------------------
-
-class ArenaSimulation {
-    val grid = IntArray(TOTAL_CELLS) { -1 }
-    val vehicles = ArrayList<Vehicle>(4)
-    val powerUps = ArrayList<PowerUp>(6)
-    val shockwaves = ArrayList<Shockwave>(12)
-    val particles = ArrayList<Particle>(180)
-    val popups = ArrayList<FloatingText>(12)
-    val scores = IntArray(4)
-
-    var isDemo: Boolean = true
-    var isMultiplayer: Boolean = false
-    var localPlayerSlot: Int = 0
-    var difficulty: Difficulty = Difficulty.PRO
-    var timeRemaining: Float = ROUND_DURATION_SEC
-    var countdownRemaining: Float = 0f
-    var lastBeepSecond: Int = 4
-    var demoElapsed: Float = 0f
-    var spawnTimer: Float = 0f
-    var screenShake: Float = 0f
-    var simTime: Float = 0f
-    var leaderId: Int = -1
-
-    private var playerEngineLv = 1
-    private var playerWidthLv = 1
-    private var playerNitroLv = 1
-    private var playerMagnetLv = 1
-
-    fun reset(
-        demo: Boolean,
-        progress: PlayerProgress,
-        diff: Difficulty,
-        multiplayer: Boolean = false,
-        roster: List<LobbyPlayer> = emptyList(),
-        mySlot: Int = 0
+@Composable
+private fun ActionChip(label: String, bg: Color, fg: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
     ) {
-        isDemo = demo
-        isMultiplayer = multiplayer
-        localPlayerSlot = mySlot
-        difficulty = diff
-        playerEngineLv = progress.upgradeEngine
-        playerWidthLv = progress.upgradeWidth
-        playerNitroLv = progress.upgradeNitro
-        playerMagnetLv = progress.upgradeMagnet
-
-        grid.fill(-1)
-        vehicles.clear()
-        powerUps.clear()
-        shockwaves.clear()
-        particles.clear()
-        popups.clear()
-        scores.fill(0)
-
-        timeRemaining = ROUND_DURATION_SEC
-        countdownRemaining = if (demo) 0f else COUNTDOWN_SEC
-        lastBeepSecond = 4
-        demoElapsed = 0f
-        spawnTimer = 1.6f
-        screenShake = 0f
-        leaderId = -1
-
-        val spawns = listOf(
-            Triple(180f, 1260f, -PI.toFloat() / 2f),
-            Triple(820f, 260f, PI.toFloat() / 2f),
-            Triple(180f, 260f, 0.2f),
-            Triple(820f, 1260f, PI.toFloat() + 0.2f)
+        Text(
+            text = label,
+            color = fg,
+            fontWeight = FontWeight.Black,
+            fontSize = 11.sp,
+            maxLines = 1,
+            softWrap = false
         )
-        val botNames = listOf("VEX", "NOVA", "BLITZ", "KYRO")
-        val botDesigns = listOf(CarDesign.DRIFT_X, CarDesign.HYPER_V, CarDesign.CYBER_RX, CarDesign.APEX_GT)
-        val usedColors = mutableSetOf<CarColor>()
+    }
+}
 
-        for (slot in 0..3) {
-            val sp = spawns[slot]
-            val matching = roster.firstOrNull { it.slot == slot }
-            if (slot == 0 && matching == null) {
-                usedColors.add(progress.selectedColor)
-                vehicles.add(
-                    Vehicle(
-                        id = 0,
-                        name = cleanNick(progress.nickname),
-                        isHuman = !demo,
-                        isLocalControl = !demo && mySlot == 0,
+// ------------------------------------------------------------
+// WELCOME / LOGIN / NICKNAME / AVATAR SCREEN
+// ------------------------------------------------------------
+
+@Composable
+private fun WelcomeProfileScreen(
+    progress: PlayerProgress,
+    avatarBitmap: Bitmap?,
+    onPickAvatar: () -> Unit,
+    onClearAvatar: () -> Unit,
+    onComplete: (PlayerProgress) -> Unit,
+    onCancel: (() -> Unit)?
+) {
+    var useEmailAccount by remember { mutableStateOf(!progress.isGuest && progress.email.isNotEmpty()) }
+    var nickname by remember { mutableStateOf(if (progress.profileCompleted) progress.nickname else "") }
+    var email by remember { mutableStateOf(progress.email) }
+    var password by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val accent = progress.selectedColor.primary
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = accent,
+        unfocusedBorderColor = Color(0xFF2D395E),
+        focusedTextColor = Color.White,
+        unfocusedTextColor = Color.White,
+        focusedLabelColor = accent,
+        unfocusedLabelColor = Color(0xFF93A1C7),
+        cursorColor = accent,
+        focusedContainerColor = Color(0xFF0D1326),
+        unfocusedContainerColor = Color(0xFF0B1020)
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF080C1B), Color(0xFF060811), Color(0xFF090D1F))
+                )
+            )
+            .systemBarsPadding()
+            .imePadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (onCancel != null) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF141B30))
+                            .border(1.dp, Color(0xFF2D3859), RoundedCornerShape(10.dp))
+                            .clickable { onCancel() }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Text("‹ BACK", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            Text(
+                text = "NEON TURF",
+                fontSize = 40.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 3.sp,
+                color = Color.White
+            )
+            Text(
+                text = if (progress.profileCompleted) "EDIT RACER PROFILE" else "RACER SETUP",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp,
+                color = Color(0xFFFF4DA6)
+            )
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // Profile Photo Picker
+            AvatarCircle(
+                bitmap = avatarBitmap,
+                name = nickname.ifBlank { "R" },
+                borderColor = accent,
+                size = 92.dp,
+                onClick = onPickAvatar
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFF131A30))
+                        .border(1.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(50))
+                        .clickable { onPickAvatar() }
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (avatarBitmap == null) "ADD PHOTO" else "CHANGE PHOTO",
+                        color = accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
+                if (avatarBitmap != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xFF281322))
+                            .border(1.dp, Color(0xFFFF4DA6).copy(alpha = 0.7f), RoundedCornerShape(50))
+                            .clickable { onClearAvatar() }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text("REMOVE", color = Color(0xFFFF8BC6), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // Mode Toggle: Guest vs Email & Password
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF0E1426))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (!useEmailAccount) accent else Color.Transparent)
+                        .clickable {
+                            useEmailAccount = false
+                            errorMsg = null
+                        }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "QUICK GUEST",
+                        color = if (!useEmailAccount) Color(0xFF050811) else Color(0xFFA0AED0),
+                        fontWeight = FontWeight.Black,
+                        fontSize = 12.sp
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (useEmailAccount) accent else Color.Transparent)
+                        .clickable {
+                            useEmailAccount = true
+                            errorMsg = null
+                        }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "EMAIL LOGIN",
+                        color = if (useEmailAccount) Color(0xFF050811) else Color(0xFFA0AED0),
+                        fontWeight = FontWeight.Black,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            OutlinedTextField(
+                value = nickname,
+                onValueChange = {
+                    if (it.length <= 14) {
+                        nickname = it
+                        errorMsg = null
+                    }
+                },
+                label = { Text("Game Nickname (2–14 chars)") },
+                singleLine = true,
+                colors = fieldColors,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            )
+
+            if (useEmailAccount) {
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = {
+                        email = it
+                        errorMsg = null
+                    },
+                    label = { Text("Email Address") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = {
+                        password = it
+                        errorMsg = null
+                    },
+                    label = { Text("Password (6+ chars)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Saved locally on this phone (SHA-256 hashed). Cloud sync unlocks in Online v3.2.",
+                    color = Color(0xFF7D8CB0),
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            if (errorMsg != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = errorMsg!!,
+                    color = Color(0xFFFF6B81),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(58.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Brush.horizontalGradient(listOf(progress.selectedColor.primary, progress.selectedColor.bright)))
+                    .clickable {
+                        val cleanName = nickname.trim()
+                        if (cleanName.length < 2) {
+                            errorMsg = "Enter a nickname (at least 2 characters)."
+                            return@clickable
+                        }
+                        if (useEmailAccount) {
+                            val cleanEmail = email.trim()
+                            if (!Patterns.EMAIL_ADDRESS.matcher(cleanEmail).matches()) {
+                                errorMsg = "Enter a valid email address."
+                                return@clickable
+                            }
+                            val existingMatch = progress.email.equals(cleanEmail, ignoreCase = true) &&
+                                progress.passwordHash.isNotEmpty() &&
+                                progress.passwordSalt.isNotEmpty()
+
+                            if (password.isEmpty() && existingMatch) {
+                                // Keep existing hashed credentials when only updating name/photo
+                                onComplete(
+                                    progress.copy(
+                                        profileCompleted = true,
+                                        nickname = cleanName,
+                                        email = cleanEmail,
+                                        isGuest = false
+                                    )
+                                )
+                                return@clickable
+                            }
+                            if (password.length < 6) {
+                                errorMsg = "Enter a password with at least 6 characters."
+                                return@clickable
+                            }
+                            if (existingMatch) {
+                                val attempt = PasswordHasher.hash(password, progress.passwordSalt)
+                                if (attempt != progress.passwordHash) {
+                                    errorMsg = "Incorrect password for this saved local account."
+                                    return@clickable
+                                }
+                                onComplete(
+                                    progress.copy(
+                                        profileCompleted = true,
+                                        nickname = cleanName,
+                                        email = cleanEmail,
+                                        isGuest = false
+                                    )
+                                )
+                            } else {
+                                val salt = PasswordHasher.newSalt()
+                                val hashed = PasswordHasher.hash(password, salt)
+                                onComplete(
+                                    progress.copy(
+                                        profileCompleted = true,
+                                        nickname = cleanName,
+                                        email = cleanEmail,
+                                        isGuest = false,
+                                        passwordSalt = salt,
+                                        passwordHash = hashed
+                                    )
+                                )
+                            }
+                        } else {
+                            onComplete(
+                                progress.copy(
+                                    profileCompleted = true,
+                                    nickname = cleanName,
+                                    isGuest = true
+                                )
+                            )
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (progress.profileCompleted) "SAVE PROFILE" else "ENTER NEON TURF",
+                    color = Color(0xFF040710),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.2.sp
+                )
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// HOME SCREEN (LIVE DEMO + PROFILE + MODE & CONNECTIVITY PICKER)
+// ------------------------------------------------------------
+
+@Composable
+private fun HomeScreen(
+    arena: ArenaSimulation,
+    progress: PlayerProgress,
+    avatarBitmap: Bitmap?,
+    playMode: PlayMode,
+    difficulty: Difficulty,
+    permissionNotice: String?,
+    onSelectMode: (PlayMode) -> Unit,
+    onSelectDifficulty: (Difficulty) -> Unit,
+    onToggleSound: () -> Unit,
+    onEditProfile: () -> Unit,
+    onRaceSolo: () -> Unit,
+    onHostLocal: () -> Unit,
+    onJoinLocal: () -> Unit,
+    onOpenGarage: () -> Unit
+) {
+    val textMeasurer = rememberTextMeasurer()
+    val textCache = remember { HashMap<String, TextLayoutResult>() }
+    var frameTick by remember { mutableIntStateOf(0) }
+    var showroomTime by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(Unit) {
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { now ->
+                val dt = if (lastNanos == 0L) 0.016f
+                else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
+                lastNanos = now
+                showroomTime += dt
+                arena.step(dt, localJoyActive = false, localJoyVec = Offset.Zero) {}
+                frameTick++
+            }
+        }
+    }
+
+    val accent = progress.selectedColor.primary
+    val canAfford = progress.canAffordAnything()
+
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF060811))) {
+        // Live animated AI battle running behind menu
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val tick = frameTick
+            if (tick >= 0) {
+                drawArenaFull(
+                    arena = arena,
+                    textMeasurer = textMeasurer,
+                    textCache = textCache,
+                    showPlayerMarkers = false,
+                    joystickActive = false,
+                    joystickVec = Offset.Zero,
+                    dimFactor = 0.56f
+                )
+            }
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color(0xD8050712), Color(0x9E070A18), Color(0xEC050712))
+                )
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Top Bar: Profile Avatar + Coins + Sound
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xCC0E1324))
+                        .border(1.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(50))
+                        .clickable { onEditProfile() }
+                        .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AvatarCircle(
+                        bitmap = avatarBitmap,
+                        name = progress.nickname,
+                        borderColor = accent,
+                        size = 32.dp
+                    )
+                    Column {
+                        Text(
+                            text = progress.nickname,
+                            color = Color.White,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (progress.isGuest) "GUEST" else "PROFILE",
+                            color = accent,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xCC0E1324))
+                            .border(1.5.dp, Color(0xFFFFD000).copy(alpha = 0.7f), RoundedCornerShape(50))
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(13.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFFFD000))
+                        )
+                        Text(
+                            text = "${progress.coins}",
+                            color = Color(0xFFFFF08A),
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 14.sp
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xCC0E1324))
+                            .border(1.dp, Color(0xFF394466), RoundedCornerShape(50))
+                            .clickable { onToggleSound() }
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = if (progress.soundEnabled) "SFX" else "MUTE",
+                            color = if (progress.soundEnabled) Color(0xFF8CFFFF) else Color(0xFF8B95B5),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Glowing Title
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = "NEON TURF",
+                    fontSize = 46.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 3.sp,
+                    color = accent.copy(alpha = 0.35f),
+                    modifier = Modifier.offset(x = 3.dp, y = 3.dp)
+                )
+                Text(
+                    text = "NEON TURF",
+                    fontSize = 46.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 3.sp,
+                    color = Color.White
+                )
+            }
+            Text(
+                text = "PAINT • DRIFT • DOMINATE",
+                fontSize = 11.sp,
+                letterSpacing = 3.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFFF4DA6)
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Featured Customized Car Showroom Card
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(175.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xCC0B1022), Color(0xE0070A16))))
+                    .border(
+                        width = 1.5.dp,
+                        brush = Brush.linearGradient(
+                            listOf(accent.copy(alpha = 0.85f), Color(0xFFFF1E8E).copy(alpha = 0.65f))
+                        ),
+                        shape = RoundedCornerShape(22.dp)
+                    )
+                    .clickable { onOpenGarage() }
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f - 12f
+                    val pulse = 1f + sin(showroomTime * 3f) * 0.05f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(accent.copy(alpha = 0.28f), Color.Transparent),
+                            center = Offset(cx, cy),
+                            radius = 150f * pulse
+                        ),
+                        radius = 150f * pulse,
+                        center = Offset(cx, cy)
+                    )
+                    val angle = -PI.toFloat() / 6f + sin(showroomTime * 1.4f) * 0.14f
+                    drawCarShowcase(
+                        cx = cx,
+                        cy = cy,
+                        angle = angle,
+                        carScale = 1.65f,
                         design = progress.selectedDesign,
                         color = progress.selectedColor,
                         sticker = progress.selectedSticker,
-                        x = sp.first,
-                        y = sp.second,
-                        angle = sp.third
+                        time = showroomTime
                     )
-                )
-            } else if (matching != null) {
-                val chosenColor = if (matching.color in usedColors) {
-                    CarColor.entries.first { it !in usedColors }
-                } else matching.color
-                usedColors.add(chosenColor)
-                vehicles.add(
-                    Vehicle(
-                        id = slot,
-                        name = cleanNick(matching.name),
-                        isHuman = !demo && !matching.isBot,
-                        isLocalControl = !demo && slot == mySlot,
-                        design = matching.design,
-                        color = chosenColor,
-                        sticker = matching.sticker,
-                        x = sp.first,
-                        y = sp.second,
-                        angle = sp.third
-                    )
-                )
-            } else {
-                val chosenColor = CarColor.entries.firstOrNull { it !in usedColors } ?: CarColor.entries[slot]
-                usedColors.add(chosenColor)
-                vehicles.add(
-                    Vehicle(
-                        id = slot,
-                        name = botNames[slot],
-                        isHuman = false,
-                        isLocalControl = false,
-                        design = botDesigns[slot],
-                        color = chosenColor,
-                        sticker = CarSticker.NONE,
-                        x = sp.first,
-                        y = sp.second,
-                        angle = sp.third
-                    )
-                )
-            }
-        }
-
-        vehicles.forEach { v -> paintArea(v.x, v.y, 92f, v.id, emitSparks = false) }
-        powerUps.add(PowerUp(ARENA_W * 0.5f, ARENA_H * 0.42f, PowerUpType.PAINT_BOMB))
-        powerUps.add(PowerUp(ARENA_W * 0.5f, ARENA_H * 0.62f, PowerUpType.NITRO_BOOST))
-        recalcScores()
-    }
-
-    fun activateTurboFor(slot: Int, onEvent: (PowerUpType?, Boolean, String?) -> Unit) {
-        val v = vehicles.getOrNull(slot) ?: return
-        val mult = if (slot == 0) 1f + (playerNitroLv - 1) * 0.18f else 1f
-        v.boostTimer = max(v.boostTimer, 4.5f * mult)
-        shockwaves.add(Shockwave(v.x, v.y, Color(0xFFFFD000), 18f, 130f, 1f, 11f))
-        spawnParticles(v.x, v.y, Color(0xFFFFD000), 18, 280f)
-        popups.add(FloatingText(v.x, v.y - 54f, "TURBO!", Color(0xFFFFF08A)))
-        onEvent(PowerUpType.NITRO_BOOST, slot == localPlayerSlot, null)
-    }
-
-    fun activateFreezeFor(slot: Int, onEvent: (PowerUpType?, Boolean, String?) -> Unit) {
-        val v = vehicles.getOrNull(slot) ?: return
-        for (other in vehicles) {
-            if (other.id != slot) {
-                other.freezeTimer = max(other.freezeTimer, 3.2f)
-                shockwaves.add(Shockwave(other.x, other.y, Color(0xFF8CFFFF), 18f, 95f, 0.95f, 9f))
-            }
-        }
-        shockwaves.add(Shockwave(v.x, v.y, Color(0xFF00E5FF), 26f, 680f, 0.9f, 14f))
-        spawnParticles(v.x, v.y, Color(0xFF8CFFFF), 20, 320f)
-        screenShake = max(screenShake, 10f)
-        popups.add(FloatingText(v.x, v.y - 54f, "FREEZE!", Color(0xFFB3FAFF)))
-        onEvent(PowerUpType.EMP_FREEZE, slot == localPlayerSlot, null)
-    }
-
-    fun step(
-        dt: Float,
-        joystickActive: Boolean,
-        joystickVec: Offset,
-        remoteInputs: (Int) -> Triple<Float, Float, String> = { Triple(0f, 0f, "NONE") },
-        onEvent: (PowerUpType?, Boolean, String?) -> Unit
-    ): Boolean {
-        simTime += dt
-        if (screenShake > 0f) screenShake = max(0f, screenShake - dt * 42f)
-
-        updateParticles(dt)
-        updateShockwaves(dt)
-        updatePopups(dt)
-
-        if (isDemo) {
-            demoElapsed += dt
-            if (demoElapsed > 34f) {
-                demoElapsed = 0f
-                grid.fill(-1)
-                vehicles.forEach { v -> paintArea(v.x, v.y, 88f, v.id, emitSparks = false) }
-            }
-        }
-
-        if (!isDemo && countdownRemaining > 0f) {
-            val prevCeil = ceil(countdownRemaining).toInt()
-            countdownRemaining = max(0f, countdownRemaining - dt)
-            val nowCeil = ceil(countdownRemaining).toInt()
-            if (nowCeil != prevCeil && nowCeil in 1..2 && nowCeil < lastBeepSecond) {
-                lastBeepSecond = nowCeil
-                onEvent(null, false, "BEEP")
-            }
-            if (countdownRemaining == 0f) {
-                val lv = vehicles.getOrNull(localPlayerSlot)
-                if (lv != null) shockwaves.add(Shockwave(lv.x, lv.y, lv.color.bright, 24f, 220f, 1f, 14f))
-                onEvent(null, false, "GO")
-            }
-            return false
-        }
-
-        if (!isDemo) {
-            timeRemaining -= dt
-            if (timeRemaining <= 0f) {
-                timeRemaining = 0f
-                recalcScores()
-                return true
-            }
-        }
-
-        spawnTimer -= dt
-        if (spawnTimer <= 0f && powerUps.size < 4) {
-            val px = Random.nextFloat() * (ARENA_W - 220f) + 110f
-            val py = Random.nextFloat() * (ARENA_H - 280f) + 140f
-            powerUps.add(PowerUp(px, py, PowerUpType.entries.random()))
-            spawnTimer = if (isDemo) 3.0f else 3.4f
-        }
-
-        powerUps.forEach {
-            it.age += dt
-            it.pulledByPlayer = false
-        }
-
-        val pad = 38f
-        for (v in vehicles) {
-            if (v.freezeTimer > 0f) v.freezeTimer = max(0f, v.freezeTimer - dt)
-            if (v.boostTimer > 0f) v.boostTimer = max(0f, v.boostTimer - dt)
-            if (v.megaTimer > 0f) v.megaTimer = max(0f, v.megaTimer - dt)
-            if (v.freezeTimer > 0f) continue
-
-            val baseSpeed = if (v.isLocalControl) {
-                295f + (playerEngineLv - 1) * 32f
-            } else if (v.isHuman) {
-                310f
-            } else {
-                275f * difficulty.botSpeedFactor
-            }
-            val currentSpeed = if (v.boostTimer > 0f) baseSpeed * 1.54f else baseSpeed
-
-            if (v.isLocalControl) {
-                if (joystickActive && joystickVec.getDistance() > 0.08f) {
-                    steerToward(v, joystickVec.x, joystickVec.y, currentSpeed, dt, pad)
-                } else {
-                    v.steerVisual *= 0.8f
-                    emitCarExhaust(v, dt, moving = false)
                 }
-            } else if (v.isHuman) {
-                val (dx, dy, act) = remoteInputs(v.id)
-                if (act == "TURBO") activateTurboFor(v.id, onEvent)
-                if (act == "FREEZE") activateFreezeFor(v.id, onEvent)
-                if (hypot(dx, dy) > 0.08f) {
-                    steerToward(v, dx, dy, currentSpeed, dt, pad)
-                } else {
-                    v.steerVisual *= 0.8f
-                    emitCarExhaust(v, dt, moving = false)
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(Color(0xAA060812))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "${progress.selectedDesign.title}  •  ${progress.selectedSticker.title}",
+                            color = Color.White,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${progress.selectedColor.title}  •  Turbo:${progress.turboCharges}  Freeze:${progress.freezeCharges}",
+                            color = accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Text(
+                        text = "360° GARAGE ›",
+                        color = Color(0xFFD0DBF5),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black
+                    )
                 }
-            } else {
-                updateBotSteering(v, dt, currentSpeed)
-                v.x = (v.x + cos(v.angle) * currentSpeed * dt).coerceIn(pad, ARENA_W - pad)
-                v.y = (v.y + sin(v.angle) * currentSpeed * dt).coerceIn(pad, ARENA_H - pad)
-                emitCarExhaust(v, dt, moving = true)
             }
 
-            val baseRadius = if (v.isLocalControl) 34f + (playerWidthLv - 1) * 14f else 38f
-            val radius = if (v.megaTimer > 0f) baseRadius + 46f else baseRadius
-            paintArea(v.x, v.y, radius, v.id, emitSparks = true)
+            Spacer(modifier = Modifier.height(14.dp))
 
-            if (v.isLocalControl && playerMagnetLv > 1) {
-                val pullRange = 90f +
+            // Mode & Connectivity Picker (#1 & #2)
+            Text(
+                text = "SELECT MODE & CONNECTIVITY",
+                color = Color(0xFF9AA7C7),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.8.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ModePill(
+                    title = "SOLO",
+                    sub = "vs Bots",
+                    selected = playMode == PlayMode.SOLO,
+                    accent = accent,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelectMode(PlayMode.SOLO) }
+                )
+                ModePill(
+                    title = "WI-FI / BT",
+                    sub = "Local 4P",
+                    selected = playMode == PlayMode.LOCAL_NEARBY,
+                    accent = Color(0xFF00F59B),
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelectMode(PlayMode.LOCAL_NEARBY) }
+                )
+                ModePill(
+                    title = "ONLINE",
+                    sub = "Internet",
+                    selected = playMode == PlayMode.ONLINE,
+                    accent = Color(0xFFFF4DA6),
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelectMode(PlayMode.ONLINE) }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Mode-specific Panel
+            when (playMode) {
+                PlayMode.SOLO -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Difficulty.entries.forEach { diff ->
+                            val active = diff == difficulty
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (active) accent.copy(alpha = 0.22f) else Color(0xB80E1324))
+                                    .border(
+                                        width = if (active) 2.dp else 1.dp,
+                                        color = if (active) accent else Color(0xFF28314E),
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { onSelectDifficulty(diff) }
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = diff.label,
+                                    color = if (active) Color.White else Color(0xFF8D99B8),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Brush.horizontalGradient(listOf(progress.selectedColor.primary, progress.selectedColor.bright)))
+                            .clickable { onRaceSolo() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "RACE NOW  (60s)",
+                            color = Color(0xFF040710),
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 1.4.sp
+                        )
+                    }
+                }
+
+                PlayMode.LOCAL_NEARBY -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xD80C1724))
+                            .border(1.5.dp, Color(0xFF00F59B).copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Play offline with up to 4 phones nearby using Wi-Fi Direct & Bluetooth. Nicknames & avatars sync in the lobby.",
+                            color = Color(0xFFC5F7E3),
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        )
+                        if (permissionNotice != null) {
+                            Text(
+                                text = permissionNotice,
+                                color = Color(0xFFFFD000),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xFF00F59B))
+                                    .clickable { onHostLocal() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "HOST ROOM",
+                                    color = Color(0xFF04100B),
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 14.sp
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xFF142430))
+                                    .border(1.5.dp, Color(0xFF00F59B), RoundedCornerShape(14.dp))
+                                    .clickable { onJoinLocal() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "JOIN ROOM",
+                                    color = Color(0xFFB3FFE1),
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                PlayMode.ONLINE -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xD81D1022))
+                            .border(1.5.dp, Color(0xFFFF4DA6).copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "INTERNET MULTIPLAYER • v3.2",
+                            color = Color(0xFFFF8BC6),
+                            fontWeight = FontWeight.Black,
+                            fontSize = 12.sp,
+                            letterSpacing = 1.sp
+                        )
+                        Text(
+                            text = "4-digit global rooms and cloud account login require Firebase setup (google-services.json). Use WI-FI / BT today for real multiplayer!",
+                            color = Color(0xFFE0CBE8),
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF281938))
+                                .border(1.dp, Color(0xFF00F59B), RoundedCornerShape(12.dp))
+                                .clickable { onSelectMode(PlayMode.LOCAL_NEARBY) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "SWITCH TO WI-FI / BT LOBBY",
+                                color = Color(0xFF9EFFDB),
+                                fontWeight = FontWeight.Black,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Secondary Action: GARAGE & UPGRADES
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xD8131A30))
+                    .border(1.5.dp, Color(0xFFFF1E8E).copy(alpha = 0.8f), RoundedCornerShape(16.dp))
+                    .clickable { onOpenGarage() },
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "GARAGE • STICKERS • BOOSTERS",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.8.sp
+                    )
+                    if (canAfford) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0xFFFFD000))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text("NEW", color = Color(0xFF090B12), fontSize = 9.sp, fontWeight = FontWeight.Black)
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                MiniStat("WINS", "${progress.wins}", Color(0xFF00F59B))
+                MiniStat("STREAK", "x${progress.streak}", Color(0xFFFF4DA6))
+                MiniStat("BEST TURF", "${progress.bestTurf}%", Color(0xFFFFD000))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModePill(
+    title: String,
+    sub: String,
+    selected: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) accent.copy(alpha = 0.2f) else Color(0xC80E1426))
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) accent else Color(0xFF283252),
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable { onClick() }
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = title,
+            color = if (selected) Color.White else Color(0xFFAEBAE0),
+            fontWeight = FontWeight.Black,
+            fontSize = 12.sp,
+            maxLines = 1
+        )
+        Text(
+            text = sub,
+            color = if (selected) accent else Color(0xFF6F7EA3),
+            fontWeight = FontWeight.Bold,
+            fontSize = 10.sp,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun MiniStat(label: String, value: String, color: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(text = value, color = color, fontWeight = FontWeight.Black, fontSize = 18.sp)
+        Text(text = label, color = Color(0xFF8491B3), fontWeight = FontWeight.Bold, fontSize = 10.sp, letterSpacing = 1.sp)
+    }
+}
+
+// ------------------------------------------------------------
+// LOCAL WI-FI / BLUETOOTH LOBBY SCREEN
+// ------------------------------------------------------------
+
+@Composable
+private fun LobbyScreen(
+    nearbyState: NearbyUiState,
+    progress: PlayerProgress,
+    localAvatar: Bitmap?,
+    peerAvatars: Map<Int, Bitmap>,
+    onJoinRoom: (String) -> Unit,
+    onRetryScan: () -> Unit,
+    onRetryHost: () -> Unit,
+    onToggleReady: (Boolean) -> Unit,
+    onStartMatch: () -> Unit,
+    onLeave: () -> Unit
+) {
+    val isHost = nearbyState.role == NetRole.HOST
+    val accent = Color(0xFF00F59B)
+    val myEntry = nearbyState.roster.firstOrNull { it.slot == nearbyState.mySlot }
+    val amReady = myEntry?.ready ?: true
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF060811))
+            .systemBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF13192E))
+                    .border(1.dp, Color(0xFF2D3859), RoundedCornerShape(12.dp))
+                    .clickable { onLeave() }
+                    .padding(horizontal = 14.dp, vertical = 9.dp)
+            ) {
+                Text("‹ LEAVE", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+            Text(
+                text = if (isHost) "HOST LOBBY" else "LOCAL LOBBY",
+                color = Color.White,
+                fontWeight = FontWeight.Black,
+                fontSize = 18.sp,
+                letterSpacing = 1.5.sp
+            )
+            ActionChip(
+                label = "${nearbyState.roster.size.coerceAtLeast(1)}/4",
+                bg = accent.copy(alpha = 0.2f),
+                fg = accent
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (nearbyState.phase == NetPhase.ERROR) Color(0xFF36121C) else Color(0xFF0D1726))
+                .border(
+                    width = 1.dp,
+                    color = if (nearbyState.phase == NetPhase.ERROR) Color(0xFFFF4D6D) else accent.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                .padding(12.dp)
+        ) {
+            Text(
+                text = nearbyState.statusText,
+                color = if (nearbyState.phase == NetPhase.ERROR) Color(0xFFFF9AA7) else Color(0xFFCCFFEA),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Discovered rooms list when client is scanning
+            if (!isHost && nearbyState.phase == NetPhase.DISCOVERING) {
+                Text(
+                    text = "NEARBY ROOMS",
+                    color = Color(0xFF93A1C7),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp
+                )
+                if (nearbyState.discoveredRooms.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF0F1528))
+                            .padding(20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Keep Bluetooth, Wi-Fi & Location ON on all phones.\nAsk your friend to tap HOST ROOM.",
+                            color = Color(0xFF8C9BC0),
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 18.sp
+                        )
+                    }
+                } else {
+                    nearbyState.discoveredRooms.forEach { room ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF102032))
+                                .border(1.5.dp, accent, RoundedCornerShape(14.dp))
+                                .clickable { onJoinRoom(room.endpointId) }
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(room.hostName, color = Color.White, fontWeight = FontWeight.Black, fontSize = 15.sp)
+                                Text("Tap to connect via Wi-Fi / BT", color = accent, fontSize = 11.sp)
+                            }
+                            ActionChip("JOIN", accent, Color(0xFF04100B))
+                        }
+                    }
+                }
+            }
+
+            // Connected player roster
+            if (nearbyState.roster.isNotEmpty()) {
+                Text(
+                    text = "PLAYERS IN ROOM (empty slots fill with bots)",
+                    color = Color(0xFF93A1C7),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp
+                )
+                nearbyState.roster.forEach { peer ->
+                    val pColor = CarColor.fromId(peer.colorId)
+                    val pDesign = CarDesign.fromId(peer.designId)
+                    val pSticker = CarSticker.fromId(peer.stickerId)
+                    val isMe = peer.slot == nearbyState.mySlot
+                    val bmp = if (isMe) localAvatar else peerAvatars[peer.slot]
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isMe) pColor.primary.copy(alpha = 0.16f) else Color(0xFF0F1528))
+                            .border(
+                                width = if (isMe) 1.5.dp else 1.dp,
+                                color = pColor.primary.copy(alpha = if (isMe) 1f else 0.55f),
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AvatarCircle(bmp, peer.nickname, pColor.primary, 42.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = peer.nickname + (if (isMe) " (YOU)" else ""),
+                                color = Color.White,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${pDesign.title} • ${pColor.title} • ${pSticker.title}",
+                                color = pColor.bright,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        ActionChip(
+                            label = when {
+                                peer.isHost -> "HOST"
+                                peer.ready -> "READY"
+                                else -> "WAIT"
+                            },
+                            bg = when {
+                                peer.isHost -> Color(0xFFFFD000)
+                                peer.ready -> Color(0xFF00F59B)
+                                else -> Color(0xFF283252)
+                            },
+                            fg = if (peer.isHost || peer.ready) Color(0xFF060912) else Color.White
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Bottom Controls
+        when {
+            nearbyState.phase == NetPhase.ERROR -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(accent)
+                        .clickable { if (isHost) onRetryHost() else onRetryScan() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (isHost) "RETRY HOSTING" else "RESCAN ROOMS",
+                        color = Color(0xFF04100B),
+                        fontWeight = FontWeight.Black,
+                        fontSize = 16.sp
+                    )
+                }
+            }
+            isHost -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Brush.horizontalGradient(listOf(accent, Color(0xFF9EFFDB))))
+                        .clickable { onStartMatch() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (nearbyState.roster.size > 1) {
+                            "START RACE (${nearbyState.roster.size}P + BOTS)"
+                        } else {
+                            "START RACE NOW"
+                        },
+                        color = Color(0xFF04100B),
+                        fontWeight = FontWeight.Black,
+                        fontSize = 16.sp
+                    )
+                }
+            }
+            nearbyState.phase == NetPhase.LOBBY -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (amReady) Color(0xFF1A2A40) else accent)
+                        .border(1.5.dp, accent, RoundedCornerShape(16.dp))
+                        .clickable { onToggleReady(!amReady) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (amReady) "WAITING FOR HOST TO START..." else "TAP WHEN READY",
+                        color = if (amReady) Color(0xFFB3FFE1) else Color(0xFF04100B),
+                        fontWeight = FontWeight.Black,
+                        fontSize = 14.sp
+                    )
+                }
+            }
+            else -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF141B30))
+                        .clickable { onRetryScan() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("RESCAN", color = Color(0xFF8CFFFF), fontWeight = FontWeight.Black, fontSize = 14.sp)
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// GARAGE SCREEN (360° TURNTABLE + DESIGNS + COLORS + STICKERS + UPGRADES/SHOP)
+// ------------------------------------------------------------
+
+@Composable
+private fun GarageScreen(
+    progress: PlayerProgress,
+    audio: SynthAudio,
+    onUpdateProgress: (PlayerProgress) -> Unit,
+    onBack: () -> Unit,
+    onRace: () -> Unit
+) {
+    var tab by remember { mutableStateOf(GarageTab.DESIGN) }
+    var time by remember { mutableFloatStateOf(0f) }
+    var spinAngleRad by remember { mutableFloatStateOf(-0.35f) }
+    var autoSpin by remember { mutableStateOf(false) }
+
+    LaunchedEffect(autoSpin) {
+        var last = 0L
+        while (true) {
+            withFrameNanos { now ->
+                val dt = if (last == 0L) 0.016f else ((now - last) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
+                last = now
+                time += dt
+                if (autoSpin) {
+                    spinAngleRad += dt * 1.15f
+                }
+            }
+        }
+    }
+
+    val accent = progress.selectedColor.primary
+    val displayDeg = (((spinAngleRad * 180f / PI.toFloat()).roundToInt() % 360) + 360) % 360
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF060811))
+            .systemBarsPadding()
+    ) {
+        // Header Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF13192E))
+                    .border(1.dp, Color(0xFF2D3859), RoundedCornerShape(12.dp))
+                    .clickable { onBack() }
+                    .padding(horizontal = 14.dp, vertical = 9.dp)
+            ) {
+                Text("‹ BACK", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+
+            Text(
+                text = "GARAGE",
+                color = Color.White,
+                fontWeight = FontWeight.Black,
+                fontSize = 20.sp,
+                letterSpacing = 2.sp
+            )
+
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFF11162A))
+                    .border(1.5.dp, Color(0xFFFFD000), RoundedCornerShape(50))
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(modifier = Modifier.size(13.dp).clip(CircleShape).background(Color(0xFFFFD000)))
+                Text("${progress.coins}", color = Color(0xFFFFF08A), fontWeight = FontWeight.Black, fontSize = 14.sp)
+            }
+        }
+
+        // Interactive Touch-Drag 360° Turntable Showroom
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(212.dp)
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF0A0E1D))
+                .border(1.5.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(22.dp))
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragStart = { autoSpin = false },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            val curr = change.position
+                            val prev = curr - dragAmount
+                            val v1x = prev.x - cx
+                            val v1y = prev.y - cy
+                            val v2x = curr.x - cx
+                            val v2y = curr.y - cy
+                            if (hypot(v1x, v1y) > 26f && hypot(v2x, v2y) > 26f) {
+                                val cross = v1x * v2y - v1y * v2x
+                                val dot = v1x * v2x + v1y * v2y
+                                spinAngleRad += atan2(cross, dot)
+                            } else {
+                                spinAngleRad += dragAmount.x * 0.015f
+                            }
+                        }
+                    )
+                }
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val step = 44f
+                var gx = 0f
+                while (gx < size.width) {
+                    drawLine(Color(0xFF141B33), Offset(gx, 0f), Offset(gx, size.height), 1f)
+                    gx += step
+                }
+                var gy = 0f
+                while (gy < size.height) {
+                    drawLine(Color(0xFF141B33), Offset(0f, gy), Offset(size.width, gy), 1f)
+                    gy += step
+                }
+
+                val cx = size.width / 2f
+                val cy = size.height / 2f - 4f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(accent.copy(alpha = 0.3f), Color.Transparent),
+                        center = Offset(cx, cy),
+                        radius = 200f
+                    ),
+                    radius = 200f,
+                    center = Offset(cx, cy)
+                )
+
+                drawTurntableRing(
+                    cx = cx,
+                    cy = cy,
+                    radius = 128f,
+                    angleRad = spinAngleRad,
+                    accent = accent
+                )
+
+                drawCarShowcase(
+                    cx = cx,
+                    cy = cy,
+                    angle = spinAngleRad,
+                    carScale = 2.08f,
+                    design = progress.selectedDesign,
+                    color = progress.selectedColor,
+                    sticker = progress.selectedSticker,
+                    time = time
+                )
+            }
+
+            // Top-left 360° degree badge
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xCC0A1024))
+                    .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(50))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text("360°", color = accent, fontWeight = FontWeight.Black, fontSize = 10.sp)
+                Text("$displayDeg°", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+            }
+
+            // Top-right auto-spin toggle
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(if (autoSpin) accent else Color(0xCC0A1024))
+                    .border(1.dp, accent, RoundedCornerShape(50))
+                    .clickable {
+                        audio.playClick()
+                        autoSpin = !autoSpin
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (autoSpin) "SPIN ON" else "DRAG / SPIN",
+                    color = if (autoSpin) Color(0xFF040710) else Color.White,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 10.sp
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(14.dp)
+            ) {
+                Text(
+                    text = progress.selectedDesign.title,
+                    color = Color.White,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 16.sp
+                )
+                Text(
+                    text = "${progress.selectedColor.title}  •  ${progress.selectedSticker.title}",
+                    color = accent,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        // Category Tabs (DESIGN, COLOR, STICKER, UPGRADE)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            GarageTab.entries.forEach { t ->
+                val selected = t == tab
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) accent else Color(0xFF12182D))
+                        .border(1.dp, if (selected) accent else Color(0xFF283354), RoundedCornerShape(12.dp))
+                        .clickable {
+                            audio.playClick()
+                            tab = t
+                        }
+                        .padding(vertical = 10.dp, horizontal = 2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = t.name,
+                        color = if (selected) Color(0xFF060912) else Color(0xFFAEBAE0),
+                        fontWeight = FontWeight.Black,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
+        // Scrollable Tab Body
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            when (tab) {
+                GarageTab.DESIGN -> {
+                    CarDesign.entries.forEach { design ->
+                        val unlocked = design.id in progress.unlockedDesigns
+                        val equipped = design == progress.selectedDesign
+                        val canBuy = progress.coins >= design.cost
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (equipped) accent.copy(alpha = 0.14f) else Color(0xFF0F1528))
+                                .border(
+                                    width = if (equipped) 2.dp else 1.dp,
+                                    color = if (equipped) accent else Color(0xFF26304E),
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .clickable {
+                                    if (unlocked) {
+                                        audio.playClick()
+                                        onUpdateProgress(progress.copy(selectedDesign = design))
+                                    } else if (canBuy) {
+                                        audio.playUpgrade()
+                                        onUpdateProgress(
+                                            progress.copy(
+                                                coins = progress.coins - design.cost,
+                                                unlockedDesigns = progress.unlockedDesigns + design.id,
+                                                selectedDesign = design
+                                            )
+                                        )
+                                    }
+                                }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Canvas(
+                                modifier = Modifier
+                                    .size(width = 92.dp, height = 58.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF080C18))
+                            ) {
+                                drawCarShowcase(
+                                    cx = size.width / 2f,
+                                    cy = size.height / 2f,
+                                    angle = 0f,
+                                    carScale = 0.88f,
+                                    design = design,
+                                    color = progress.selectedColor,
+                                    sticker = progress.selectedSticker,
+                                    time = time,
+                                    showExhaust = false
+                                )
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(design.title, color = Color.White, fontWeight = FontWeight.Black, fontSize = 15.sp)
+                                Text(design.tag, color = Color(0xFF93A1C7), fontSize = 12.sp)
+                            }
+
+                            ActionChip(
+                                label = when {
+                                    equipped -> "EQUIPPED"
+                                    unlocked -> "EQUIP"
+                                    else -> "${design.cost}"
+                                },
+                                bg = when {
+                                    equipped -> accent
+                                    unlocked -> Color(0xFF202B4A)
+                                    canBuy -> Color(0xFFFFD000)
+                                    else -> Color(0xFF1A2033)
+                                },
+                                fg = when {
+                                    equipped -> Color(0xFF040710)
+                                    canBuy && !unlocked -> Color(0xFF090B12)
+                                    unlocked -> Color.White
+                                    else -> Color(0xFF6B7799)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                GarageTab.COLOR -> {
+                    CarColor.entries.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            pair.forEach { c ->
+                                val unlocked = c.id in progress.unlockedColors
+                                val equipped = c == progress.selectedColor
+                                val canBuy = progress.coins >= c.cost
+
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (equipped) c.primary.copy(alpha = 0.16f) else Color(0xFF0F1528))
+                                        .border(
+                                            width = if (equipped) 2.dp else 1.dp,
+                                            color = if (equipped) c.primary else Color(0xFF26304E),
+                                            shape = RoundedCornerShape(16.dp)
+                                        )
+                                        .clickable {
+                                            if (unlocked) {
+                                                audio.playClick()
+                                                onUpdateProgress(progress.copy(selectedColor = c))
+                                            } else if (canBuy) {
+                                                audio.playUpgrade()
+                                                onUpdateProgress(
+                                                    progress.copy(
+                                                        coins = progress.coins - c.cost,
+                                                        unlockedColors = progress.unlockedColors + c.id,
+                                                        selectedColor = c
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        .padding(14.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(50.dp)
+                                            .clip(CircleShape)
+                                            .background(Brush.radialGradient(listOf(c.bright, c.primary, c.dark)))
+                                            .border(2.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(c.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    ActionChip(
+                                        label = when {
+                                            equipped -> "ACTIVE"
+                                            unlocked -> "SELECT"
+                                            else -> "${c.cost}"
+                                        },
+                                        bg = when {
+                                            equipped -> c.primary
+                                            unlocked -> Color(0xFF202B4A)
+                                            canBuy -> Color(0xFFFFD000)
+                                            else -> Color(0xFF1A2033)
+                                        },
+                                        fg = when {
+                                            equipped -> Color(0xFF060912)
+                                            canBuy && !unlocked -> Color(0xFF090B12)
+                                            unlocked -> Color.White
+                                            else -> Color(0xFF6B7799)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                GarageTab.STICKER -> {
+                    CarSticker.entries.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            pair.forEach { st ->
+                                val unlocked = st.id in progress.unlockedStickers
+                                val equipped = st == progress.selectedSticker
+                                val canBuy = progress.coins >= st.cost
+
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (equipped) accent.copy(alpha = 0.16f) else Color(0xFF0F1528))
+                                        .border(
+                                            width = if (equipped) 2.dp else 1.dp,
+                                            color = if (equipped) accent else Color(0xFF26304E),
+                                            shape = RoundedCornerShape(16.dp)
+                                        )
+                                        .clickable {
+                                            if (unlocked) {
+                                                audio.playClick()
+                                                onUpdateProgress(progress.copy(selectedSticker = st))
+                                            } else if (canBuy) {
+                                                audio.playUpgrade()
+                                                onUpdateProgress(
+                                                    progress.copy(
+                                                        coins = progress.coins - st.cost,
+                                                        unlockedStickers = progress.unlockedStickers + st.id,
+                                                        selectedSticker = st
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        .padding(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Canvas(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(64.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0xFF080C18))
+                                    ) {
+                                        drawCarShowcase(
+                                            cx = size.width / 2f,
+                                            cy = size.height / 2f,
+                                            angle = 0f,
+                                            carScale = 1.05f,
+                                            design = progress.selectedDesign,
+                                            color = progress.selectedColor,
+                                            sticker = st,
+                                            time = time,
+                                            showExhaust = false
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(st.title, color = Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp, maxLines = 1)
+                                    Text(st.desc, color = Color(0xFF8C9BC0), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    ActionChip(
+                                        label = when {
+                                            equipped -> "ON CAR"
+                                            unlocked -> "APPLY"
+                                            else -> "${st.cost}"
+                                        },
+                                        bg = when {
+                                            equipped -> accent
+                                            unlocked -> Color(0xFF202B4A)
+                                            canBuy -> Color(0xFFFFD000)
+                                            else -> Color(0xFF1A2033)
+                                        },
+                                        fg = when {
+                                            equipped -> Color(0xFF060912)
+                                            canBuy && !unlocked -> Color(0xFF090B12)
+                                            unlocked -> Color.White
+                                            else -> Color(0xFF6B7799)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                GarageTab.UPGRADE -> {
+                    // Match Booster Stock Shop (#7)
+                    Text(
+                        text = "IN-MATCH BOOSTERS (max $MAX_CHARGES_PER_MATCH per race)",
+                        color = Color(0xFFFFD000),
+                        fontWeight = FontWeight.Black,
+                        fontSize = 11.sp,
+                        letterSpacing = 1.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        BoosterShopCard(
+                            title = "TURBO",
+                            stock = progress.turboCharges,
+                            cost = TURBO_CHARGE_COST,
+                            color = Color(0xFFFFD000),
+                            canBuy = progress.coins >= TURBO_CHARGE_COST && progress.turboCharges < MAX_BOOSTER_STOCK,
+                            modifier = Modifier.weight(1f),
+                            onBuy = {
+                                audio.playUpgrade()
+                                onUpdateProgress(
+                                    progress.copy(
+                                        coins = progress.coins - TURBO_CHARGE_COST,
+                                        turboCharges = progress.turboCharges + 1
+                                    )
+                                )
+                            }
+                        )
+                        BoosterShopCard(
+                            title = "FREEZE",
+                            stock = progress.freezeCharges,
+                            cost = FREEZE_CHARGE_COST,
+                            color = Color(0xFF00E5FF),
+                            canBuy = progress.coins >= FREEZE_CHARGE_COST && progress.freezeCharges < MAX_BOOSTER_STOCK,
+                            modifier = Modifier.weight(1f),
+                            onBuy = {
+                                audio.playUpgrade()
+                                onUpdateProgress(
+                                    progress.copy(
+                                        coins = progress.coins - FREEZE_CHARGE_COST,
+                                        freezeCharges = progress.freezeCharges + 1
+                                    )
+                                )
+                            }
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "PERMANENT CAR UPGRADES",
+                        color = Color(0xFF93A1C7),
+                        fontWeight = FontWeight.Black,
+                        fontSize = 11.sp,
+                        letterSpacing = 1.sp
+                    )
+
+                    UpgradeStat.entries.forEach { stat ->
+                        val level = progress.levelOf(stat)
+                        val isMax = level >= MAX_UPGRADE_LEVEL
+                        val cost = upgradeCost(level)
+                        val canBuy = !isMax && progress.coins >= cost
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF0F1528))
+                                .border(1.dp, if (canBuy) accent.copy(alpha = 0.65f) else Color(0xFF26304E), RoundedCornerShape(16.dp))
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(stat.title, color = Color.White, fontWeight = FontWeight.Black, fontSize = 13.sp, maxLines = 1)
+                                    Text("LV $level/$MAX_UPGRADE_LEVEL", color = accent, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
+                                }
+                                Text(stat.desc, color = Color(0xFF93A1C7), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Spacer(modifier = Modifier.height(7.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    for (i in 1..MAX_UPGRADE_LEVEL) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(8.dp)
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(if (i <= level) accent else Color(0xFF1E2742))
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(min = 78.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        when {
+                                            isMax -> Color(0xFF1C293B)
+                                            canBuy -> Color(0xFFFFD000)
+                                            else -> Color(0xFF1A2033)
+                                        }
+                                    )
+                                    .clickable(enabled = canBuy) {
+                                        audio.playUpgrade()
+                                        val next = when (stat) {
+                                            UpgradeStat.ENGINE -> progress.copy(coins = progress.coins - cost, upgradeEngine = level + 1)
+                                            UpgradeStat.WIDTH -> progress.copy(coins = progress.coins - cost, upgradeWidth = level + 1)
+                                            UpgradeStat.NITRO -> progress.copy(coins = progress.coins - cost, upgradeNitro = level + 1)
+                                            UpgradeStat.MAGNET -> progress.copy(coins = progress.coins - cost, upgradeMagnet = level + 1)
+                                        }
+                                        onUpdateProgress(next)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (isMax) "MAX" else "UP\n$cost",
+                                    color = when {
+                                        isMax -> Color(0xFF00F59B)
+                                        canBuy -> Color(0xFF060912)
+                                        else -> Color(0xFF6B7799)
+                                    },
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 11.sp,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 14.sp,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+
+        // Fixed Bottom CTA safely clear of 3-button Android nav bar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xF0060811))
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .height(54.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Brush.horizontalGradient(listOf(progress.selectedColor.primary, progress.selectedColor.bright)))
+                .clickable { onRace() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "RACE WITH THIS CAR",
+                color = Color(0xFF050811),
+                fontWeight = FontWeight.Black,
+                fontSize = 16.sp,
+                letterSpacing = 1.2.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun BoosterShopCard(
+    title: String,
+    stock: Int,
+    cost: Int,
+    color: Color,
+    canBuy: Boolean,
+    modifier: Modifier = Modifier,
+    onBuy: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF0F1528))
+            .border(1.5.dp, color.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(title, color = color, fontWeight = FontWeight.Black, fontSize = 13.sp)
+        Text("OWNED: $stock/$MAX_BOOSTER_STOCK", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (canBuy) Color(0xFFFFD000) else Color(0xFF1A2033))
+                .clickable(enabled = canBuy) { onBuy() }
+                .padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (stock >= MAX_BOOSTER_STOCK) "FULL" else "+1  ($cost)",
+                color = if (canBuy) Color(0xFF060912) else Color(0xFF6B7799),
+                fontWeight = FontWeight.Black,
+                fontSize = 11.sp,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// ACTIVE GAMEPLAY SCREEN (WITH BOTTOM-RIGHT TURBO & FREEZE)
+// ------------------------------------------------------------
+
+@Composable
+private fun GamePlayScreen(
+    arena: ArenaSimulation,
+    progress: PlayerProgress,
+    nearby: NearbyMultiplayer,
+    audio: SynthAudio,
+    onUpdateProgress: (PlayerProgress) -> Unit,
+    onExit: () -> Unit,
+    onMatchComplete: (MatchResult) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val textMeasurer = rememberTextMeasurer()
+    val textCache = remember { HashMap<String, TextLayoutResult>() }
+    val latestProgress by rememberUpdatedState(progress)
+
+    var frameTick by remember { mutableIntStateOf(0) }
+    var timeLeftSec by remember { mutableIntStateOf(ROUND_DURATION_SEC.toInt()) }
+    var countdownText by remember { mutableStateOf("3") }
+    var showCountdown by remember { mutableStateOf(true) }
+    var matchFinished by remember { mutableStateOf(false) }
+
+    var joyActive by remember { mutableStateOf(false) }
+    var joyBase by remember { mutableStateOf(Offset.Zero) }
+    var joyOffset by remember { mutableStateOf(Offset.Zero) }
+    val joyMaxRadius = 115f
+
+    val scorePcts = remember { mutableStateListOf(0, 0, 0, 0) }
+    var activeBoostFrac by remember { mutableFloatStateOf(0f) }
+    var activeMegaFrac by remember { mutableFloatStateOf(0f) }
+    var playerFrozen by remember { mutableStateOf(false) }
+    var turboCdFrac by remember { mutableFloatStateOf(0f) }
+    var freezeCdFrac by remember { mutableFloatStateOf(0f) }
+    var turboLeftMatch by remember { mutableIntStateOf(MAX_CHARGES_PER_MATCH) }
+    var freezeLeftMatch by remember { mutableIntStateOf(MAX_CHARGES_PER_MATCH) }
+
+    fun normalizedJoy(): Offset {
+        val d = joyOffset.getDistance()
+        return if (joyActive && d > 4f) Offset(joyOffset.x / d, joyOffset.y / d) else Offset.Zero
+    }
+
+    fun triggerBooster(kind: String) {
+        if (matchFinished || showCountdown) return
+        val slot = arena.localSlot
+        val p = latestProgress
+        val stock = if (kind == "TURBO") p.turboCharges else p.freezeCharges
+        val used = if (kind == "TURBO") arena.turboUsedThisMatch[slot] else arena.freezeUsedThisMatch[slot]
+        val cd = if (kind == "TURBO") arena.turboCooldown[slot] else arena.freezeCooldown[slot]
+        val frozenNow = (arena.vehicles.getOrNull(slot)?.freezeTimer ?: 0f) > 0f
+
+        if (stock <= 0 || used >= MAX_CHARGES_PER_MATCH || cd > 0f) return
+        if (kind == "TURBO" && frozenNow) return
+
+        if (arena.isMultiplayer && !arena.isHostAuthoritative) {
+            val vec = normalizedJoy()
+            nearby.sendClientInput(joyActive, vec.x, vec.y, action = kind)
+            if (kind == "TURBO") {
+                arena.turboUsedThisMatch[slot]++
+                arena.turboCooldown[slot] = BOOSTER_COOLDOWN_SEC
+                onUpdateProgress(p.copy(turboCharges = p.turboCharges - 1))
+                audio.playBoost()
+            } else {
+                arena.freezeUsedThisMatch[slot]++
+                arena.freezeCooldown[slot] = BOOSTER_COOLDOWN_SEC
+                onUpdateProgress(p.copy(freezeCharges = p.freezeCharges - 1))
+                audio.playFreeze()
+            }
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        } else {
+            val ev = if (kind == "TURBO") arena.activateTurbo(slot) else arena.activateFreeze(slot)
+            if (ev != null) {
+                if (kind == "TURBO") {
+                    onUpdateProgress(p.copy(turboCharges = p.turboCharges - 1))
+                    audio.playBoost()
+                } else {
+                    onUpdateProgress(p.copy(freezeCharges = p.freezeCharges - 1))
+                    audio.playFreeze()
+                }
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (arena.isMultiplayer && arena.isHostAuthoritative) {
+                    nearby.broadcastEvent(NetGameEvent(ev.type, ev.slot, ev.x, ev.y))
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        var lastNanos = 0L
+        var snapAccum = 0f
+        var fullHealAccum = 0f
+        var sentInitialFull = false
+        var inputAccum = 0f
+        var prevJoyActive = false
+
+        while (!matchFinished) {
+            withFrameNanos { now ->
+                val dt = if (lastNanos == 0L) 0.016f
+                else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
+                lastNanos = now
+
+                val normVec = normalizedJoy()
+
+                // Client sends throttled steering inputs (~20Hz + immediate start/stop)
+                if (arena.isMultiplayer && !arena.isHostAuthoritative) {
+                    inputAccum += dt
+                    if (joyActive != prevJoyActive || (joyActive && inputAccum >= 0.05f)) {
+                        nearby.sendClientInput(joyActive, normVec.x, normVec.y)
+                        inputAccum = 0f
+                        prevJoyActive = joyActive
+                    }
+                }
+
+                val finished = arena.step(dt, joyActive, normVec) { ev ->
+                    when (ev.type) {
+                        "BEEP" -> audio.playCountdown(false)
+                        "GO" -> {
+                            audio.playCountdown(true)
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                        "BOOM" -> {
+                            audio.playBomb()
+                            if (ev.byLocalHuman) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                        "NITRO" -> if (ev.byLocalHuman) {
+                            audio.playBoost()
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        "FREEZE" -> {
+                            audio.playFreeze()
+                            if (ev.byLocalHuman) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                        "MEGA" -> if (ev.byLocalHuman) {
+                            audio.playMega()
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                    if (arena.isMultiplayer && arena.isHostAuthoritative &&
+                        ev.type in setOf("BOOM", "NITRO", "FREEZE", "MEGA")
+                    ) {
+                        nearby.broadcastEvent(NetGameEvent(ev.type, ev.slot, ev.x, ev.y))
+                    }
+                }
+
+                // Host broadcasts delta snapshots (~15Hz) + periodic full grid heal (every 3s)
+                if (arena.isMultiplayer && arena.isHostAuthoritative) {
+                    snapAccum += dt
+                    fullHealAccum += dt
+                    if (!sentInitialFull || snapAccum >= 0.065f) {
+                        val forceFull = !sentInitialFull || fullHealAccum >= 3.0f
+                        nearby.broadcastSnapshot(arena.buildSnapshot(forceFullGrid = forceFull))
+                        sentInitialFull = true
+                        snapAccum = 0f
+                        if (forceFull) fullHealAccum = 0f
+                    }
+                }
+
+                timeLeftSec = ceil(arena.timeRemaining).toInt().coerceAtLeast(0)
+                if (arena.countdownRemaining > 0f) {
+                    showCountdown = true
+                    countdownText = when {
+                        arena.countdownRemaining > 1.6f -> "3"
+                        arena.countdownRemaining > 0.8f -> "2"
+                        else -> "1"
+                    }
+                } else {
+                    showCountdown = false
+                }
+
+                for (i in 0..3) {
+                    scorePcts[i] = arena.percentOf(i)
+                }
+
+                val mySlot = arena.localSlot
+                val myCar = arena.vehicles.getOrNull(mySlot)
+                activeBoostFrac = ((myCar?.boostTimer ?: 0f) / 4f).coerceIn(0f, 1f)
+                activeMegaFrac = ((myCar?.megaTimer ?: 0f) / 4.8f).coerceIn(0f, 1f)
+                playerFrozen = (myCar?.freezeTimer ?: 0f) > 0f
+                turboCdFrac = (arena.turboCooldown[mySlot] / BOOSTER_COOLDOWN_SEC).coerceIn(0f, 1f)
+                freezeCdFrac = (arena.freezeCooldown[mySlot] / BOOSTER_COOLDOWN_SEC).coerceIn(0f, 1f)
+                turboLeftMatch = (MAX_CHARGES_PER_MATCH - arena.turboUsedThisMatch[mySlot]).coerceAtLeast(0)
+                freezeLeftMatch = (MAX_CHARGES_PER_MATCH - arena.freezeUsedThisMatch[mySlot]).coerceAtLeast(0)
+
+                frameTick++
+
+                if (finished) {
+                    if (arena.isMultiplayer && arena.isHostAuthoritative) {
+                        nearby.broadcastSnapshot(arena.buildSnapshot(forceFullGrid = true))
+                    }
+                    matchFinished = true
+                    onMatchComplete(arena.buildMatchResult(latestProgress.streak))
+                }
+            }
+        }
+    }
+
+    val playerColor = arena.vehicles.getOrNull(arena.localSlot)?.color?.primary ?: progress.selectedColor.primary
+    val playerBright = arena.vehicles.getOrNull(arena.localSlot)?.color?.bright ?: progress.selectedColor.bright
+    val urgentTime = timeLeftSec <= 12
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF060811))
+            .systemBarsPadding()
+    ) {
+        // Top HUD
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xF0080C1A))
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (urgentTime) Color(0xFF470C1D) else Color(0xFF141C35))
+                        .border(1.5.dp, if (urgentTime) Color(0xFFFF334B) else Color(0xFFFFD000), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 11.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = "${timeLeftSec}s",
+                        color = if (urgentTime) Color(0xFFFF9AA7) else Color(0xFFFFF08A),
+                        fontWeight = FontWeight.Black,
+                        fontSize = 15.sp
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    for (i in 0..3) {
+                        val v = arena.vehicles.getOrNull(i) ?: continue
+                        val isMe = v.isLocalHuman
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isMe) v.color.primary.copy(alpha = 0.25f) else Color(0xFF12182B))
+                                .border(
+                                    width = if (isMe) 1.5.dp else 1.dp,
+                                    color = v.color.primary.copy(alpha = if (isMe) 1f else 0.55f),
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(v.color.primary))
+                            Text(
+                                text = "${scorePcts[i]}%",
+                                color = if (isMe) Color.White else Color(0xFFD0D8F0),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF182038))
+                        .clickable { onExit() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text("EXIT", color = Color(0xFFB5C2E3), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            val totalPainted = scorePcts.sum().coerceAtLeast(1).toFloat()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFF141B30))
+            ) {
+                for (i in 0..3) {
+                    val v = arena.vehicles.getOrNull(i)
+                    val w = scorePcts[i] / totalPainted
+                    if (v != null && w > 0.005f) {
+                        Box(
+                            modifier = Modifier
+                                .weight(w)
+                                .fillMaxHeight()
+                                .background(v.color.primary)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Playable Arena + Floating Joystick + Bottom-Right Booster Buttons
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDragStart = { start ->
+                                joyActive = true
+                                joyBase = start
+                                joyOffset = Offset.Zero
+                            },
+                            onDragEnd = {
+                                joyActive = false
+                                joyOffset = Offset.Zero
+                            },
+                            onDragCancel = {
+                                joyActive = false
+                                joyOffset = Offset.Zero
+                            },
+                            onDrag = { change, _ ->
+                                val raw = change.position - joyBase
+                                val dist = raw.getDistance()
+                                joyOffset = if (dist > joyMaxRadius) {
+                                    Offset(raw.x / dist * joyMaxRadius, raw.y / dist * joyMaxRadius)
+                                } else {
+                                    raw
+                                }
+                            }
+                        )
+                    }
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val tick = frameTick
+                    if (tick >= 0) {
+                        drawArenaFull(
+                            arena = arena,
+                            textMeasurer = textMeasurer,
+                            textCache = textCache,
+                            showPlayerMarkers = true,
+                            joystickActive = joyActive,
+                            joystickVec = normalizedJoy(),
+                            dimFactor = 1f
+                        )
+
+                        if (joyActive) {
+                            drawCircle(
+                                color = playerColor.copy(alpha = 0.16f),
+                                radius = joyMaxRadius,
+                                center = joyBase
+                            )
+                            drawCircle(
+                                color = playerColor.copy(alpha = 0.72f),
+                                radius = joyMaxRadius,
+                                center = joyBase,
+                                style = Stroke(width = 4f)
+                            )
+                            val knobPos = joyBase + joyOffset
+                            drawCircle(color = playerColor.copy(alpha = 0.45f), radius = 50f, center = knobPos)
+                            drawCircle(color = playerBright, radius = 34f, center = knobPos)
+                        }
+                    }
+                }
+            }
+
+            // Bottom-Right Non-Obstructive Booster Buttons (#7)
+            val turboAvailable = minOf(progress.turboCharges, turboLeftMatch)
+            val freezeAvailable = minOf(progress.freezeCharges, freezeLeftMatch)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 14.dp, bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                BoosterHudButton(
+                    isTurbo = true,
+                    count = turboAvailable,
+                    cooldownFrac = turboCdFrac,
+                    enabled = turboAvailable > 0 && turboCdFrac <= 0f && !playerFrozen && !showCountdown,
+                    onClick = { triggerBooster("TURBO") }
+                )
+                BoosterHudButton(
+                    isTurbo = false,
+                    count = freezeAvailable,
+                    cooldownFrac = freezeCdFrac,
+                    enabled = freezeAvailable > 0 && freezeCdFrac <= 0f && !showCountdown,
+                    onClick = { triggerBooster("FREEZE") }
+                )
+            }
+
+            // Active status duration bars bottom-center
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (activeBoostFrac > 0f) {
+                    StatusBarPill("NITRO", activeBoostFrac, Color(0xFFFFD000))
+                }
+                if (activeMegaFrac > 0f) {
+                    StatusBarPill("MEGA", activeMegaFrac, Color(0xFF00F59B))
+                }
+                if (playerFrozen) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xDD0B2D3D))
+                            .border(1.5.dp, Color(0xFF8CFFFF), RoundedCornerShape(50))
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text("FROZEN!", color = Color(0xFFB3FAFF), fontWeight = FontWeight.Black, fontSize = 11.sp)
+                    }
+                }
+            }
+
+            // 3-2-1 Countdown Overlay
+            if (showCountdown) {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(Color(0x4503050C)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = countdownText,
+                            color = playerBright,
+                            fontSize = 104.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0xCC0A1024))
+                                .border(1.5.dp, playerColor, RoundedCornerShape(50))
+                                .padding(horizontal = 18.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = "DRAG TO STEER • RIGHT BUTTONS: BOOSTERS",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoosterHudButton(
+    isTurbo: Boolean,
+    count: Int,
+    cooldownFrac: Float,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val color = if (isTurbo) Color(0xFFFFD000) else Color(0xFF00E5FF)
+    Box(
+        modifier = Modifier
+            .size(60.dp)
+            .clip(CircleShape)
+            .background(if (enabled) Color(0xBB0A1224) else Color(0x88080B14))
+            .clickable(enabled = enabled) { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokeW = 4.5f
+            drawCircle(
+                color = if (enabled) color.copy(alpha = 0.85f) else Color(0x553B4666),
+                radius = size.minDimension / 2f - strokeW,
+                style = Stroke(width = strokeW)
+            )
+            if (cooldownFrac > 0f) {
+                drawArc(
+                    color = color,
+                    startAngle = -90f,
+                    sweepAngle = 360f * cooldownFrac,
+                    useCenter = false,
+                    topLeft = Offset(strokeW, strokeW),
+                    size = Size(size.width - strokeW * 2f, size.height - strokeW * 2f),
+                    style = Stroke(width = 6f, cap = StrokeCap.Round)
+                )
+            }
+
+            val cx = size.width / 2f
+            val cy = size.height / 2f - 4f
+            val iconColor = if (enabled) color else Color(0x887C8AA8)
+            if (isTurbo) {
+                val bolt = Path().apply {
+                    moveTo(cx + 5f, cy - 18f)
+                    lineTo(cx - 12f, cy + 2f)
+                    lineTo(cx + 1f, cy + 2f)
+                    lineTo(cx - 6f, cy + 18f)
+                    lineTo(cx + 12f, cy - 3f)
+                    lineTo(cx, cy - 3f)
+                    close()
+                }
+                drawPath(bolt, iconColor)
+            } else {
+                val crystal = Path().apply {
+                    moveTo(cx, cy - 17f)
+                    lineTo(cx + 14f, cy)
+                    lineTo(cx, cy + 17f)
+                    lineTo(cx - 14f, cy)
+                    close()
+                }
+                drawPath(crystal, iconColor)
+                drawCircle(Color.White.copy(alpha = if (enabled) 0.9f else 0.4f), 4.5f, Offset(cx, cy))
+            }
+        }
+
+        // Tiny count pill along bottom edge of icon
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 3.dp)
+                .clip(RoundedCornerShape(50))
+                .background(if (enabled) color else Color(0xFF28324F))
+                .padding(horizontal = 6.dp, vertical = 1.dp)
+        ) {
+            Text(
+                text = "$count",
+                color = if (enabled) Color(0xFF040710) else Color(0xFF8C9AB8),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Black
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatusBarPill(label: String, fraction: Float, color: Color) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xCC0B1022))
+            .border(1.dp, color, RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(label, color = color, fontWeight = FontWeight.Black, fontSize = 10.sp)
+        Box(
+            modifier = Modifier
+                .width(44.dp)
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(Color(0xFF1F2845))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction)
+                    .fillMaxHeight()
+                    .background(color)
+            )
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// GAME OVER & PAYOUT SCREEN
+// ------------------------------------------------------------
+
+@Composable
+private fun GameOverScreen(
+    arena: ArenaSimulation,
+    result: MatchResult?,
+    progress: PlayerProgress,
+    localAvatar: Bitmap?,
+    peerAvatars: Map<Int, Bitmap>,
+    onPlayAgain: () -> Unit,
+    onGarage: () -> Unit,
+    onHome: () -> Unit
+) {
+    val textMeasurer = rememberTextMeasurer()
+    val textCache = remember { HashMap<String, TextLayoutResult>() }
+    val won = (result?.playerRank ?: 4) == 1
+    val accent = if (won) Color(0xFFFFD000) else Color(0xFFFF1E8E)
+
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF060811))) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawArenaFull(
+                arena = arena,
+                textMeasurer = textMeasurer,
+                textCache = textCache,
+                showPlayerMarkers = false,
+                joystickActive = false,
+                joystickVec = Offset.Zero,
+                dimFactor = 0.42f
+            )
+            drawRect(Color(0xC204060E))
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = when (result?.playerRank) {
+                    1 -> "VICTORY!"
+                    2 -> "2ND PLACE"
+                    3 -> "3RD PLACE"
+                    else -> "MATCH OVER"
+                },
+                color = accent,
+                fontSize = 42.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 2.sp
+            )
+            if (result != null) {
+                Text(
+                    text = "${result.modeLabel}  •  ${result.playerTurfPercent}% TURF",
+                    color = Color(0xFFD0DBF5),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xE00C1226))
+                    .border(1.5.dp, Color(0xFF283459), RoundedCornerShape(20.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                result?.rankings?.forEachIndexed { idx, rp ->
+                    val bmp = when {
+                        rp.isLocalHuman -> localAvatar
+                        !rp.isBot -> peerAvatars[rp.slot]
+                        else -> null
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (rp.isLocalHuman) rp.color.primary.copy(alpha = 0.2f) else Color(0xFF131A30))
+                            .border(
+                                width = if (rp.isLocalHuman) 1.5.dp else 1.dp,
+                                color = if (rp.isLocalHuman) rp.color.primary else Color.Transparent,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "#${idx + 1}",
+                                color = if (idx == 0) Color(0xFFFFD000) else Color(0xFF8D99BD),
+                                fontWeight = FontWeight.Black,
+                                fontSize = 15.sp
+                            )
+                            AvatarCircle(bmp, rp.label, rp.color.primary, 28.dp)
+                            Text(
+                                text = if (rp.isLocalHuman) "${rp.label} (YOU)" else rp.label,
+                                color = if (rp.isLocalHuman) Color.White else rp.color.bright,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = "${rp.percent}%",
+                            color = Color.White,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 15.sp
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            if (result != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xE0141428))
+                        .border(1.5.dp, Color(0xFFFFD000).copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "REWARD PAYOUT",
+                        color = Color(0xFFFFD000),
+                        fontWeight = FontWeight.Black,
+                        fontSize = 12.sp,
+                        letterSpacing = 1.5.sp
+                    )
+                    PayoutRow("Placement Bonus", "+${result.rankBonus}")
+                    PayoutRow("Turf Painted (${result.playerTurfPercent}%)", "+${result.turfBonus}")
+                    if (result.streakBonus > 0) {
+                        PayoutRow("Win Streak Bonus", "+${result.streakBonus}")
+                    }
+                    PayoutRow("Multiplier", "x${result.difficultyMult}")
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF2E3354)))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("TOTAL EARNED", color = Color.White, fontWeight = FontWeight.Black, fontSize = 15.sp)
+                        Text("+${result.totalCoinsEarned} COINS", color = Color(0xFFFFF08A), fontWeight = FontWeight.Black, fontSize = 19.sp)
+                    }
+                    Text(
+                        text = "Wallet: ${progress.coins} Coins",
+                        color = Color(0xFF9EB0D6),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Brush.horizontalGradient(listOf(progress.selectedColor.primary, progress.selectedColor.bright)))
+                    .clickable { onPlayAgain() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("PLAY SOLO AGAIN", color = Color(0xFF040710), fontWeight = FontWeight.Black, fontSize = 16.sp)
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF1A1432))
+                        .border(1.5.dp, Color(0xFFFFD000), RoundedCornerShape(14.dp))
+                        .clickable { onGarage() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("GARAGE / SHOP", color = Color(0xFFFFF08A), fontWeight = FontWeight.Black, fontSize = 13.sp)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF141B30))
+                        .border(1.dp, Color(0xFF334066), RoundedCornerShape(14.dp))
+                        .clickable { onHome() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("HOME", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PayoutRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = Color(0xFFB5C2E3), fontSize = 13.sp)
+        Text(value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+    }
+}
