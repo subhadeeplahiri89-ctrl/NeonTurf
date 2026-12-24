@@ -515,8 +515,7 @@ private fun WelcomeProfileScreen(
     onClearAvatar: () -> Unit,
     onComplete: (PlayerProgress) -> Unit,
     onCancel: (() -> Unit)?
-) {
-    var useEmailAccount by remember { mutableStateOf(!progress.isGuest && progress.email.isNotEmpty()) }
+) {var useEmailAccount by remember { mutableStateOf(false) }
     var nickname by remember { mutableStateOf(if (progress.profileCompleted) progress.nickname else "") }
     var email by remember { mutableStateOf(progress.email) }
     var password by remember { mutableStateOf("") }
@@ -626,7 +625,7 @@ private fun WelcomeProfileScreen(
             }
 
             Spacer(modifier = Modifier.height(18.dp))
-
+/*
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -648,6 +647,7 @@ private fun WelcomeProfileScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
+              
                         text = "QUICK GUEST",
                         color = if (!useEmailAccount) Color(0xFF050811) else Color(0xFFA0AED0),
                         fontWeight = FontWeight.Black,
@@ -674,7 +674,7 @@ private fun WelcomeProfileScreen(
                     )
                 }
             }
-
+*/
             Spacer(modifier = Modifier.height(14.dp))
 
             OutlinedTextField(
