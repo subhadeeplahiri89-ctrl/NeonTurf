@@ -1,0 +1,74 @@
+name: Build Release AAB
+
+on:
+  workflow_dispatch:
+
+jobs:
+  release-bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Restore upload keystore
+        env:
+          UPLOAD_KEYSTORE_B64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.UPLOAD_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.UPLOAD_KEY_PASSWORD }}
+        run: |
+          if [ -z "$UPLOAD_KEYSTORE_B64" ] || [ -z "$KS_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            echo "ERROR: One or more of the 4 upload secrets are missing in Settings -> Secrets -> Actions."
+            exit 1
+          fi
+          printf '%s' "$UPLOAD_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/upload-keystore.jks"
+          if [ ! -s "$RUNNER_TEMP/upload-keystore.jks" ]; then
+            echo "ERROR: Decoded upload-keystore.jks is empty. Check UPLOAD_KEYSTORE_BASE64."
+            exit 1
+          fi
+          ls -lh "$RUNNER_TEMP/upload-keystore.jks"
+
+      - name: Build signed Release AAB
+        env:
+          UPLOAD_KEYSTORE_PATH: ${{ runner.temp }}/upload-keystore.jks
+          UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}
+          UPLOAD_KEY_ALIAS: ${{ secrets.UPLOAD_KEY_ALIAS }}
+          UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
+        run: gradle bundleRelease --no-daemon --stacktrace
+
+      - name: Verify AAB is signed and list native libraries
+        run: |
+          AAB="app/build/outputs/bundle/release/app-release.aab"
+          ls -lh "$AAB"
+          unzip -l "$AAB" > /tmp/aab_list.txt
+          if grep -qE 'META-INF/.*\.(RSA|DSA|EC|SF)' /tmp/aab_list.txt; then
+            echo "OK: Release AAB contains a signature."
+          else
+            echo "ERROR: Release AAB is unsigned! Check signingConfigs in app/build.gradle.kts."
+            exit 1
+          fi
+          echo "Native libraries inside bundle (confirm 16 KB support in Play Console):"
+          grep '\.so' /tmp/aab_list.txt || echo "No .so files found"
+
+      - name: Upload signed AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: neon-turf-release-aab
+          path: app/build/outputs/bundle/release/app-release.aab
